@@ -1,0 +1,10 @@
+<div class="topbar"><div class="in">
+  <a class="logo" href="/admin"><img src="/icon.svg" alt="">{{ site.brand }} <span class="pill">Admin</span></a>
+  <nav>
+    <a href="/admin" class="{{ 'on' if active == 'clients' }}">Clients</a>
+    <a href="/admin/clients/new" class="{{ 'on' if active == 'new' }}">+ New client</a>
+    <a href="/demo" class="{{ 'on' if active == 'demo' }}">Live demo</a>
+    <a href="/" target="_blank">Sales site</a>
+  </nav>
+  <a href="/logout" class="muted small" style="margin-left:auto">Log out</a>
+</div></div>

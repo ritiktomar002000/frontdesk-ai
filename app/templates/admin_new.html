@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}New client · {{ site.brand }}{% endblock %}
+{% block nav %}{% set active = 'new' %}{% include "_admin_nav.html" %}{% endblock %}
+{% block body %}
+<div class="wrap" style="max-width:720px">
+  <h1>Add a client</h1>
+  <p class="muted">Takes about 2 minutes. You can fill in the details sitting with the owner, and they can change most of it later in their app.</p>
+  {% if error %}<div class="alert warn">{{ error }}</div>{% endif %}
+  <form method="post" action="/admin/clients/new">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="card">
+      <h2>Business</h2>
+      <label>Business name</label><input type="text" name="name" required placeholder="True Comfort Heating & Cooling">
+      <label>Trade</label><input type="text" name="trade" placeholder="HVAC, plumbing, pest control...">
+      <label>Service area</label><input type="text" name="service_area" placeholder="Des Moines metro">
+      <label>Hours</label><input type="text" name="hours" placeholder="Mon-Fri 7-6, emergencies 24/7">
+      <label>Google review link <span class="hint">(optional, can add later)</span></label><input type="url" name="google_review_url">
+    </div>
+    <div class="card">
+      <h2>Owner</h2>
+      <label>First name</label><input type="text" name="owner_name" required>
+      <label>Email <span class="hint">(their login)</span></label><input type="email" name="owner_email" required>
+      <label>Cell phone</label><input type="tel" name="owner_phone" required placeholder="(515) 555-1234">
+    </div>
+    <div class="card">
+      <h2>Phone number</h2>
+      <label class="check"><input type="radio" name="number_choice" value="buy" checked style="width:20px;height:20px"> Get a new local number automatically
+        {% if not can_buy %}<span class="hint">(demo mode: a fictional number is used)</span>{% endif %}</label>
+      <div class="row" style="margin-left:30px"><span class="small muted">Area code</span><input type="text" name="area_code" value="515" maxlength="3" style="width:90px"></div>
+      <label class="check"><input type="radio" name="number_choice" value="existing" style="width:20px;height:20px"> I already set up a Twilio number for them</label>
+      <input type="tel" name="existing_number" placeholder="+1 515 ..." style="margin-left:30px;width:calc(100% - 30px)">
+      <label>How calls reach the system</label>
+      <select name="forward_mode">
+        <option value="missed_only" selected>Owner keeps their number and forwards unanswered calls (most common)</option>
+        <option value="ring_owner">Customers call the new number; it rings the owner first</option>
+      </select>
+    </div>
+    {% if plans %}
+    <div class="card">
+      <h2>Plan</h2>
+      <select name="plan">{% for p in plans %}<option value="{{ p.id }}" {{ 'selected' if p.highlight }}>{{ p.name }} (${{ p.monthly }}/mo + ${{ p.setup }} setup)</option>{% endfor %}</select>
+    </div>
+    {% endif %}
+    <button class="block">Create client</button>
+  </form>
+</div>
+{% endblock %}

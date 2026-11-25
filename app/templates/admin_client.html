@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{{ biz.name }} · {{ site.brand }}{% endblock %}
+{% block nav %}{% set active = 'clients' %}{% include "_admin_nav.html" %}{% endblock %}
+{% block body %}
+<div class="wrap" style="max-width:860px">
+  <p class="small"><a href="/admin">&larr; All clients</a></p>
+  {% if created %}<div class="alert ok"><b>{{ biz.name }} is set up.</b> Finish the checklist below, then send the owner their invite.</div>{% endif %}
+  <div class="spread">
+    <h1 style="margin:0">{{ biz.name }} {% if not biz.active %}<span class="pill">paused</span>{% endif %}</h1>
+    <div class="row"><a class="btn soft" href="/app?b={{ biz.id }}">Open owner app</a><a class="btn ghost" href="/app/settings?b={{ biz.id }}">Edit settings</a></div>
+  </div>
+  <p class="muted">{{ biz.owner_name }} · {{ biz.owner_phone|pretty }} · FrontDesk number <b>{{ biz.twilio_number|pretty }}</b></p>
+
+  <div class="grid" style="margin-bottom:14px">
+    <div class="stat"><div class="n">{{ report.missed_calls_caught }}</div><div class="l">Missed calls caught (30d)</div></div>
+    <div class="stat"><div class="n">{{ report.leads }}</div><div class="l">Requests (30d)</div></div>
+    <div class="stat"><div class="n">{{ report.booked_or_done }}</div><div class="l">Booked / done</div></div>
+    <div class="stat"><div class="n">{{ report.reviews_requested }}</div><div class="l">Review requests</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Setup checklist</h2>
+    <ol style="padding-left:20px;margin:0;display:grid;gap:10px">
+      <li><b>Twilio number webhooks</b> {% if not demo_mode %}(set automatically when the number was bought here){% endif %}<br>
+        <span class="small">Voice: <code>{{ urls.voice }}</code><br>Messaging: <code>{{ urls.sms }}</code></span></li>
+      {% if biz.forward_mode == 'missed_only' %}
+      <li><b>Forward unanswered calls</b> from the owner's cell to <b>{{ biz.twilio_number|pretty }}</b>. Use the carrier's conditional call forwarding ("forward when unanswered"). The codes differ by carrier, so look up theirs or set it in the carrier's app. Test it on the spot by calling and not answering.</li>
+      {% else %}
+      <li><b>Update their Google Business Profile and website</b> to show {{ biz.twilio_number|pretty }}.</li>
+      {% endif %}
+      <li><b>Add their Google review link and FAQ</b> in <a href="/app/settings?b={{ biz.id }}">settings</a>.</li>
+      <li><b>Test call:</b> call {{ biz.twilio_number|pretty if biz.forward_mode != 'missed_only' else 'the owner\'s cell' }} from your phone, don't answer, and check you get the text.</li>
+      <li><b>Send the owner their invite</b> (below) and have them add the app to their home screen.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>Owner login</h2>
+    {% for o in owners %}
+      <div class="spread" style="padding:6px 0">
+        <div>{{ o.email }} {% if o.invite_token %}<span class="pill s-collecting">invite not accepted</span>{% else %}<span class="pill b-active">active</span>{% endif %}</div>
+      </div>
+      {% if o.invite_token %}
+      <p class="small">Invite link: <code>{{ base }}/invite/{{ o.invite_token }}</code></p>
+      {% endif %}
+      <form method="post" action="/admin/clients/{{ biz.id }}/invite" class="row">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ o.id }}">
+        <label class="check" style="margin:0"><input type="checkbox" name="send_text" value="1" checked> Text it to {{ biz.owner_phone|pretty }}</label>
+        <button class="ghost">{{ 'New invite / password reset link' }}</button>
+      </form>
+    {% endfor %}
+  </div>
+
+  <div class="card">
+    <h2>Billing</h2>
+    {% if billing_on %}
+      <p>Status: <span class="pill b-{{ biz.billing_status or 'none' }}">{{ biz.billing_status or 'not started' }}</span> {% if biz.plan %}· plan <b>{{ biz.plan }}</b>{% endif %}</p>
+      {% if payment_link %}<div class="alert ok small">Payment link: <a href="{{ payment_link }}" target="_blank">{{ payment_link[:60] }}...</a></div>{% endif %}
+      <form method="post" action="/admin/clients/{{ biz.id }}/payment-link" class="row">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <select name="plan" style="width:auto">{% for p in plans %}<option value="{{ p.id }}" {{ 'selected' if p.id == biz.plan }}>{{ p.name }} (${{ p.monthly }}/mo + ${{ p.setup }} setup)</option>{% endfor %}</select>
+        <label class="check" style="margin:0"><input type="checkbox" name="send_text" value="1"> Text the link to the owner</label>
+        <button>Create payment link</button>
+      </form>
+    {% else %}
+      <p class="muted">Add <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code> to turn on payment links and automatic billing.</p>
+    {% endif %}
+  </div>
+
+  <form method="post" action="/admin/clients/{{ biz.id }}/active">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="ghost">{{ 'Pause this client (stop texts and calls handling)' if biz.active else 'Reactivate this client' }}</button>
+  </form>
+</div>
+{% endblock %}

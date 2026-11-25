@@ -1,0 +1,81 @@
+# FrontDesk AI
+
+Missed-call text-back, an AI text receptionist, and follow-up automation for small home-service businesses. One server runs your whole agency: a sales website, your admin area, and a mobile app for each client's owner.
+
+## What's inside
+
+| Part | URL | Who uses it |
+|---|---|---|
+| Sales website with ROI calculator and "book a demo" form | `/` | Business owners you're pitching |
+| Signup request with admin review | `/register` | New customers requesting a plan |
+| Admin: clients, onboarding, billing, demo requests | `/admin` | You |
+| Live sales demo (two phones side by side, nothing really sent) | `/demo` | You, in meetings |
+| Owner app: requests, texting, booking, results, settings | `/app` | Each client (add to home screen) |
+
+**For each client, automatically:**
+- Missed call → instant text-back → AI collects problem, name, address, and time → the owner gets one text with everything
+- Gas, smoke, or CO mentions always get a "leave and call 911" reply, plus an urgent flag for the owner
+- Estimate follow-ups after 2, 5, and 10 days (they stop as soon as the customer replies)
+- Booking confirmation, a day-before reminder, and an "On my way" text with ETA
+- Google review request when a job is marked done, sent to every customer (Google policy-safe)
+- Optional maintenance reminder 6 or 12 months later
+- Evening summary text; results page showing jobs won and estimated value
+- Automated texts only go out between 8am and 8pm local time
+- The owner can run everything by text: `LEADS`, `QUOTED 12 4500`, `BOOKED 12`, `DONE 12`, `LOST 12`, `SUMMARY`
+
+## Run locally
+
+### Windows PowerShell
+
+From the workspace folder, enter the project directory and create a local environment:
+
+```powershell
+Set-Location .\frontdesk-ai
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$env:ADMIN_EMAIL = "you@example.com"
+$env:ADMIN_PASSWORD = "pick-one"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+Keep the server running in that terminal and open http://localhost:8000. Start the app through Uvicorn as shown; do not run `app\main.py` directly.
+
+### macOS / Linux
+
+```bash
+pip install -r requirements.txt
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD=pick-one uvicorn app.main:app --reload
+```
+
+Log in at `/login`, then try `/demo`. Run the tests with `pytest -q` (or `.\.venv\Scripts\python.exe -m pytest -q` in the Windows environment above).
+
+## Adding a client (about 2 minutes, from your phone)
+
+1. **Admin → + New client.** Enter the business, the owner's email and cell, and a plan. The app buys a local 515 number and wires it up for you.
+2. **Forward unanswered calls** from the owner's cell to that number (the carrier's "conditional call forwarding"). Test it on the spot.
+3. **Text the owner their invite.** They set a password, then add the app to their home screen.
+4. **Create a payment link** (if Stripe is on) and text it to them.
+
+## Going live (one-time)
+
+1. **Twilio**
+   - Create an account and upgrade it from trial.
+   - Register for **A2P 10DLC**: Messaging → Regulatory Compliance. Register your brand and a "Customer care" campaign that honestly describes texting people who called the business. Approval takes days to a few weeks, so start now; until it's approved, texts to US numbers get blocked.
+   - Create a **Messaging Service** linked to the campaign and copy its `MG...` SID.
+2. **Anthropic:** create an API key at console.anthropic.com and add a few dollars of credit.
+3. **Stripe (optional):** create one Product per plan, each with a monthly recurring Price and a one-time setup Price. Put the price IDs in `site_config.json`. Add a webhook endpoint `https://YOUR-URL/stripe/webhook` for these events: `checkout.session.completed`, `customer.subscription.*`, `invoice.payment_failed`.
+4. **Render:** deploy from `render.yaml`. It runs a Starter instance with a 1 GB persistent disk for the database; Render snapshots disks daily. Set the environment variables listed in `.env.example`. Last of all, set `DEMO_MODE=false`.
+
+## Customize
+
+- `site_config.json`: brand name, tagline, city, contract terms, plans and prices, Stripe price IDs.
+- `businesses.json`: the fictional demo business shown on `/demo` (uses fake 555 numbers).
+
+## Notes
+
+- Twilio webhooks are signature-checked when `DEMO_MODE=false`. Make sure `PUBLIC_BASE_URL` exactly matches your URL.
+- Maintenance reminders count as marketing texts, so only turn them on for customers who've done business with the client. Every one includes "Reply STOP to opt out."
+- Signup requests from `/register` appear in the admin website-requests list. Review them and create approved clients from Admin; requests do not charge customers or purchase a phone number.
+- Avoid medical and dental clients until every vendor that touches patient data has signed a HIPAA BAA.
+- SQLite on a persistent disk comfortably handles dozens of clients. Move to Postgres when you need multiple servers.

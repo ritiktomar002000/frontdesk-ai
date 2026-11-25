@@ -1,0 +1,27 @@
+[
+  {
+    "id": "hawkeye-hvac",
+    "name": "Hawkeye Heating & Cooling",
+    "trade": "HVAC (heating, cooling, water heaters)",
+    "twilio_number": "+15555550100",
+    "owner_name": "Mike",
+    "owner_phone": "+15555550199",
+    "timezone": "America/Chicago",
+    "service_area": "Des Moines, West Des Moines, Ankeny, Urbandale, Johnston, Clive",
+    "hours": "Mon-Fri 7am-6pm, Sat 8am-noon. Emergency no-heat service 24/7.",
+    "google_review_url": "https://g.page/r/EXAMPLE-REVIEW-LINK/review",
+    "forward_mode": "ring_owner",
+    "ring_seconds": 18,
+    "screen_calls": true,
+    "pass_caller_id": true,
+    "notify_owner_on_missed_call": true,
+    "daily_summary_hour": 19,
+    "faq": [
+      "Service call / diagnostic fee is $89, waived if we do the repair.",
+      "Furnace tune-ups are $119.",
+      "We give free in-home estimates for new furnaces and AC systems.",
+      "Financing is available on new systems.",
+      "We service all major brands."
+    ]
+  }
+]

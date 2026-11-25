@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Results · {{ biz.name }}{% endblock %}
+{% block nav %}{% set active = 'report' %}{% include "_app_nav.html" %}{% endblock %}
+{% block body %}
+<div class="narrow">
+  <div class="spread" style="margin-bottom:12px">
+    <h1 style="margin:0">Your results</h1>
+    <div class="seg" style="margin:0">
+      {% for d in (7, 30, 90) %}<a href="/app/report?days={{ d }}{{ '&b=' ~ biz.id if bq }}" class="{{ 'on' if d == days }}">{{ d }} days</a>{% endfor %}
+    </div>
+  </div>
+  <div class="card" style="background:var(--ink);color:#fff;border:0">
+    <div class="small" style="opacity:.75">Jobs booked from FrontDesk requests, last {{ days }} days</div>
+    <div style="font-size:40px;font-weight:800">{{ report.booked_or_done }}</div>
+    {% if est %}<div style="opacity:.85">About <b>{{ est|money }}</b> in work at your average job value of {{ biz.avg_job_value|money }}</div>{% endif %}
+  </div>
+  <div class="grid">
+    <div class="stat"><div class="n">{{ report.calls }}</div><div class="l">Calls to your line</div></div>
+    <div class="stat"><div class="n">{{ report.missed_calls_caught }}</div><div class="l">Missed calls we texted back</div></div>
+    <div class="stat"><div class="n">{{ report.leads }}</div><div class="l">New requests</div></div>
+    <div class="stat"><div class="n">{{ report.leads_complete }}</div><div class="l">With full details</div></div>
+    <div class="stat"><div class="n">{{ report.quoted }}</div><div class="l">Estimates sent</div></div>
+    <div class="stat"><div class="n">{{ report.followups_sent }}</div><div class="l">Follow-ups sent for you</div></div>
+    <div class="stat"><div class="n">{{ report.reviews_requested }}</div><div class="l">Review requests sent</div></div>
+  </div>
+  <p class="small muted" style="margin-top:14px">Counts include requests opened in this period. "Booked" means you marked the job booked or done in the app or by text.</p>
+</div>
+{% endblock %}

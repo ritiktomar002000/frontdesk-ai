@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}{{ lead.name or (lead.customer_phone|pretty) }} · {{ biz.name }}{% endblock %}
+{% block nav %}{% set active = 'leads' %}{% include "_app_nav.html" %}{% endblock %}
+{% block body %}
+<div class="narrow">
+  <p class="small"><a href="/app{{ bq }}">&larr; All requests</a></p>
+  {% set saved = request.query_params.get('saved') %}
+  {% if saved %}<div class="alert ok">{{ {'quoted':'Marked quoted. Follow-up texts are scheduled.' if biz.followups_enabled else 'Marked quoted.',
+     'booked':'Booked! The customer got a confirmation text.' , 'done':'Marked done. Review request sent.' if biz.google_review_url else 'Marked done.',
+     'lost':'Closed.', 'new':'Moved back to Needs you.', 'onmyway':'"On the way" text sent.', 'notes':'Notes saved.'}.get(saved, 'Saved.') }}</div>{% endif %}
+
+  <div class="card">
+    <div class="spread">
+      <h1 style="margin:0">{{ lead.name or (lead.customer_phone|pretty) }}</h1>
+      <span>
+        {% if lead.urgency in ('urgent','emergency') %}<span class="pill u-{{ lead.urgency }}">{{ lead.urgency }}</span>{% endif %}
+        <span class="pill s-{{ lead.status }}">{{ 'still texting' if lead.status == 'collecting' else lead.status }}</span>
+      </span>
+    </div>
+    <div style="margin-top:10px;display:grid;gap:4px">
+      <div><span class="muted">Problem:</span> {{ lead.issue or '-' }}</div>
+      <div><span class="muted">Address:</span> {% if lead.address %}<a href="https://maps.google.com/?q={{ lead.address|urlencode }}" target="_blank">{{ lead.address }}</a>{% else %}-{% endif %}</div>
+      <div><span class="muted">Wants:</span> {{ lead.preferred_time or '-' }}</div>
+      {% if lead.quote_amount %}<div><span class="muted">Quote:</span> {{ lead.quote_amount|money }}</div>{% endif %}
+      {% if lead.appointment_at %}<div><span class="muted">Appointment:</span> <b>{{ lead.appointment_at|local(biz) }}</b></div>{% endif %}
+      <div class="small muted">From a {{ (lead.source or '').replace('_',' ') }} · {{ lead.created_at|local(biz) }}</div>
+    </div>
+    <div class="actions" style="margin-top:14px">
+      <a class="btn green" href="tel:{{ lead.customer_phone }}">Call {{ (lead.name or '').split(' ')[0] or 'customer' }}</a>
+      <a class="btn soft" href="#reply">Text</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Update this job</h3>
+    {% if lead.status in ('new','collecting','quoted') %}
+    <details {% if lead.status == 'new' %}open{% endif %} style="margin-bottom:10px">
+      <summary>Sent an estimate</summary>
+      <form method="post" action="/app/lead/{{ lead.id }}/action">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="quoted">
+        <label>Estimate amount <span class="hint">(optional)</span></label>
+        <input type="text" name="quote_amount" inputmode="decimal" placeholder="$4,500" value="{{ lead.quote_amount or '' }}">
+        <p class="small muted">{% if biz.followups_enabled %}We'll check in with them after 2, 5 and 10 days, and stop as soon as they reply.{% else %}Follow-ups are off in Settings.{% endif %}</p>
+        <button class="block">Mark quoted</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if lead.status not in ('done','lost') %}
+    <details {% if lead.status == 'quoted' %}open{% endif %} style="margin-bottom:10px">
+      <summary>{{ 'Change appointment' if lead.status == 'booked' else 'Book a time' }}</summary>
+      <form method="post" action="/app/lead/{{ lead.id }}/action">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="booked">
+        <label>Date and time</label>
+        <input type="datetime-local" name="appointment_at" required value="{{ lead.appointment_at|local(biz, '%Y-%m-%dT%H:%M') }}">
+        <label class="check"><input type="checkbox" name="notify_customer" value="1" checked> Text the customer a confirmation{% if biz.reminders_enabled %} (and a reminder the day before){% endif %}</label>
+        <button class="block">Save booking</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if lead.status == 'booked' %}
+    <form method="post" action="/app/lead/{{ lead.id }}/onmyway" class="row" style="margin-bottom:10px">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <select name="minutes" style="flex:1"><option value="">"On my way" text</option><option value="15">ETA 15 min</option><option value="30">ETA 30 min</option><option value="45">ETA 45 min</option><option value="60">ETA 1 hour</option></select>
+      <button class="soft">Send</button>
+    </form>
+    {% endif %}
+    <div class="actions">
+      {% if lead.status not in ('done',) %}
+      <form method="post" action="/app/lead/{{ lead.id }}/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="done">
+        <button class="block">Job done{% if biz.google_review_url %} + ask review{% endif %}</button></form>
+      {% endif %}
+      {% if lead.status not in ('lost','done') %}
+      <form method="post" action="/app/lead/{{ lead.id }}/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="lost">
+        <button class="ghost block">Not a fit / lost</button></form>
+      {% else %}
+      <form method="post" action="/app/lead/{{ lead.id }}/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="new">
+        <button class="ghost block">Reopen</button></form>
+      {% endif %}
+    </div>
+    {% if scheduled %}
+    <div class="small muted" style="margin-top:12px"><b>Scheduled texts:</b>
+      {% for s in scheduled %}<div>{{ s.kind|capitalize }} · {{ s.send_at|local(biz) }}</div>{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h3>Conversation</h3>
+    <div class="thread">
+    {% for m in messages %}
+      {% if m.to_number == biz.owner_phone or m.from_number == biz.owner_phone %}
+        <div class="bubble b-note">Texted to you: {{ m.body }}</div>
+      {% else %}
+        <div class="bubble {{ 'b-in' if m.direction == 'in' else 'b-out' }}">{{ m.body }}{% if m.channel in ('skipped','failed') %} <i>({{ 'not sent: opted out' if m.channel == 'skipped' else 'failed to send' }})</i>{% endif %}</div>
+      {% endif %}
+    {% else %}<div class="muted">No messages yet.</div>{% endfor %}
+    </div>
+    <form method="post" action="/app/lead/{{ lead.id }}/reply" id="reply" style="margin-top:12px">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <textarea name="body" placeholder="Text {{ (lead.name or '').split(' ')[0] or 'the customer' }} from your business number..." required style="min-height:70px"></textarea>
+      <button class="block" style="margin-top:8px">Send text</button>
+    </form>
+    <div id="bottom"></div>
+  </div>
+
+  <div class="card">
+    <h3>Private notes</h3>
+    <form method="post" action="/app/lead/{{ lead.id }}/notes">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <textarea name="notes" placeholder="Gate code, unit model, anything for later...">{{ lead.notes or '' }}</textarea>
+      <button class="ghost block" style="margin-top:8px">Save notes</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

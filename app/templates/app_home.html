@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Requests · {{ biz.name }}{% endblock %}
+{% block nav %}{% set active = 'leads' %}{% include "_app_nav.html" %}{% endblock %}
+{% block body %}
+<div class="narrow">
+  {% if welcome %}<div class="alert ok"><b>You're all set!</b> New requests will show up here and be texted to you. Tip: add this page to your home screen (Share &rarr; Add to Home Screen) so it opens like an app.</div>{% endif %}
+  {% if paid %}<div class="alert ok">Thanks! Your subscription is active.</div>{% endif %}
+  {% if demo_mode %}<div class="alert warn small">Demo mode: texts aren't really sent.</div>{% endif %}
+
+  <div class="grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px">
+    <div class="stat"><div class="n">{{ week.missed_calls_caught }}</div><div class="l">Missed calls caught (7 days)</div></div>
+    <div class="stat"><div class="n">{{ week.leads }}</div><div class="l">New requests</div></div>
+    <div class="stat"><div class="n">{{ week.booked_or_done }}</div><div class="l">Booked or done</div></div>
+  </div>
+
+  <div class="seg">
+    {% for key, t in tabs.items() %}
+    <a href="/app?tab={{ key }}{{ '&b=' ~ biz.id if bq }}" class="{{ 'on' if key == tab }}">{{ t[0] }}{% if counts[key] %} · {{ counts[key] }}{% endif %}</a>
+    {% endfor %}
+  </div>
+
+  {% for l in leads %}
+  <a class="card lead-item" href="/app/lead/{{ l.id }}{{ bq }}">
+    <div class="spread">
+      <span class="t">{{ l.name or (l.customer_phone|pretty) }}</span>
+      <span>
+        {% if l.urgency in ('urgent','emergency') %}<span class="pill u-{{ l.urgency }}">{{ l.urgency }}</span>{% endif %}
+        <span class="pill s-{{ l.status }}">{{ 'still texting' if l.status == 'collecting' else l.status }}</span>
+      </span>
+    </div>
+    <div class="d">{{ l.issue or 'Waiting for details...' }}</div>
+    <div class="small muted" style="margin-top:4px">
+      {% if l.status == 'booked' and l.appointment_at %}Booked {{ l.appointment_at|local(biz) }}
+      {% elif l.status == 'quoted' and l.quote_amount %}Quoted {{ l.quote_amount|money }}
+      {% elif l.address %}{{ l.address }}{% endif %}
+      {% if l.preferred_time and l.status in ('new','collecting') %} · wants {{ l.preferred_time }}{% endif %}
+    </div>
+  </a>
+  {% else %}
+  <div class="card center muted" style="padding:36px 18px">
+    {% if tab == 'action' %}You're all caught up. New requests from missed calls and texts will appear here.{% else %}Nothing here yet.{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

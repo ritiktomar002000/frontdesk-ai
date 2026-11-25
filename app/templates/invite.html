@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Welcome · {{ site.brand }}{% endblock %}
+{% block body %}
+<div class="narrow" style="max-width:440px;padding-top:48px">
+  <div class="center" style="margin-bottom:16px"><img src="/icon.svg" width="56" height="56" alt="">
+    <h1 style="margin-top:10px">Welcome{% if invitee.name %}, {{ invitee.name }}{% endif %}!</h1>
+    <p class="muted">Set a password to open {{ biz.name if biz else 'your' }} FrontDesk app.</p></div>
+  <div class="card">
+    {% if error %}<div class="alert warn">{{ error }}</div>{% endif %}
+    <form method="post">
+      <label>Email</label><input type="email" value="{{ invitee.email }}" disabled>
+      <label>Your name</label><input type="text" name="name" value="{{ invitee.name or '' }}">
+      <label>Choose a password <span class="hint">(8+ characters)</span></label>
+      <input type="password" name="password" minlength="8" autocomplete="new-password" required>
+      <button class="block" style="margin-top:16px">Open my app</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

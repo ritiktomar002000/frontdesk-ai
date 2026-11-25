@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Clients · {{ site.brand }}{% endblock %}
+{% block nav %}{% set active = 'clients' %}{% include "_admin_nav.html" %}{% endblock %}
+{% block body %}
+<div class="wrap">
+  {% if demo_mode %}<div class="alert warn">Demo mode is on: no real texts or calls. Set <code>DEMO_MODE=false</code> with your Twilio keys to go live.</div>{% endif %}
+  <div class="spread" style="margin-bottom:12px"><h1 style="margin:0">Clients</h1><a class="btn" href="/admin/clients/new">+ New client</a></div>
+  <div class="card" style="overflow-x:auto">
+    <table>
+      <tr><th>Business</th><th>Number</th><th class="hide-sm">Missed calls caught (30d)</th><th>Requests (30d)</th><th>Waiting on owner</th><th>Billing</th><th></th></tr>
+      {% for r in rows %}{% set b = r.biz %}
+      <tr {% if not b.active %}style="opacity:.5"{% endif %}>
+        <td><a href="/admin/clients/{{ b.id }}"><b>{{ b.name }}</b></a><br><span class="small muted">{{ b.owner_name }} · {{ b.owner_phone|pretty }}</span></td>
+        <td class="small">{{ b.twilio_number|pretty }}</td>
+        <td class="hide-sm">{{ r.stats.missed_calls_caught }}</td>
+        <td>{{ r.stats.leads }}</td>
+        <td>{% if r.open %}<span class="pill s-new">{{ r.open }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+        <td><span class="pill b-{{ b.billing_status or 'none' }}">{{ b.billing_status or 'none' }}</span></td>
+        <td><a href="/app?b={{ b.id }}">Owner app &rarr;</a></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="muted">No clients yet. <a href="/admin/clients/new">Add your first one</a>.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <h2 style="margin-top:22px">Website requests</h2>
+  <p class="small muted">Demo and signup requests are listed here. Signup requests require your review; create approved clients with + New client.</p>
+  <div class="card" style="overflow-x:auto">
+    <table>
+      <tr><th>When</th><th>Name</th><th>Business</th><th>Contact</th><th>Note</th></tr>
+      {% for d in demo_requests %}
+      <tr><td class="small muted">{{ d.created_at[:16].replace('T',' ') }} UTC</td><td>{{ d.name }}</td><td>{{ d.business_name }}<br><span class="small muted">{{ d.trade }}</span></td>
+        <td class="small">{% if d.phone %}<a href="tel:{{ d.phone }}">{{ d.phone }}</a><br>{% endif %}{% if d.email %}<a href="mailto:{{ d.email }}">{{ d.email }}</a>{% endif %}</td>
+        <td class="small">{{ d.message }}</td></tr>
+      {% else %}<tr><td colspan="5" class="muted">None yet. Share your sales site link with owners you visit.</td></tr>{% endfor %}
+    </table>
+  </div>
+</div>
+{% endblock %}

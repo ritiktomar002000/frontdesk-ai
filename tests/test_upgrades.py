@@ -1,0 +1,217 @@
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+from conftest import ADMIN, CUSTOMER, OWNER, complete_intake, csrf, login, sms, texts_to
+
+CHI = ZoneInfo("America/Chicago")
+
+
+def test_local_datetime_format_is_portable(client):
+    from app import db, services
+
+    biz = db.get_business("hawkeye-hvac")
+    assert services.format_local(biz, "2025-01-03T09:05:00-06:00") == "Fri Jan 3 at 9:05 AM"
+
+
+# ---------------------------------------------------------------- onboarding + owner app
+def create_client(client, email="owner@acme.test", name="Acme Plumbing"):
+    login(client, *ADMIN)
+    token = csrf(client, "/admin/clients/new")
+    r = client.post("/admin/clients/new", data={
+        "csrf": token, "name": name, "trade": "Plumbing", "owner_name": "Jo", "owner_email": email,
+        "owner_phone": "515-555-0177", "number_choice": "buy", "area_code": "515", "forward_mode": "missed_only",
+        "plan": "pro"}, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    return r.headers["location"].split("/admin/clients/")[1].split("?")[0]
+
+
+def test_admin_creates_client_and_owner_accepts_invite(client):
+    biz_id = create_client(client)
+    from app import db
+    biz = db.get_business(biz_id)
+    assert biz["twilio_number"].startswith("+1555") and biz["owner_phone"] == "+15155550177"
+    page = client.get(f"/admin/clients/{biz_id}").text
+    token = re.search(r"/invite/([\w-]+)", page).group(1)
+
+    client.get("/logout")
+    r = client.post(f"/invite/{token}", data={"password": "short"})
+    assert "at least 8" in r.text
+    r = client.post(f"/invite/{token}", data={"password": "longenough1", "name": "Jo"}, follow_redirects=False)
+    assert r.headers["location"].startswith("/app")
+    home = client.get("/app").text
+    assert "Acme Plumbing" in home and "all caught up" in home
+    # invite can't be reused
+    assert "expired" in client.get(f"/invite/{token}").text
+    # owner can log in later with the password
+    client.get("/logout")
+    login(client, "owner@acme.test", "longenough1")
+
+
+def test_owner_cannot_see_other_business_leads(client):
+    biz_id = create_client(client)
+    complete_intake(client)  # lead on the demo business, not Acme
+    from app import db, auth
+    lead = db.list_leads("hawkeye-hvac")[0]
+    owner = db.business_users(biz_id)[0]
+    db.update_user(owner["id"], password_hash=auth.hash_password("pw123456"), invite_token=None)
+    client.get("/logout")
+    login(client, "owner@acme.test", "pw123456")
+    assert client.get(f"/app/lead/{lead['id']}").status_code == 404
+    assert client.get("/admin").status_code == 403
+
+
+def test_owner_reply_and_settings(client):
+    lead = complete_intake(client)
+    login(client, *ADMIN)
+    token = csrf(client, f"/app/lead/{lead['id']}")
+    client.post(f"/app/lead/{lead['id']}/reply", data={"csrf": token, "body": "Hi Tom, I can come at 3pm"})
+    assert texts_to(CUSTOMER)[-1] == "Hi Tom, I can come at 3pm"
+    # CSRF is enforced
+    assert client.post(f"/app/lead/{lead['id']}/reply", data={"csrf": "bad", "body": "x"}).status_code == 400
+
+    token = csrf(client, "/app/settings?b=hawkeye-hvac")
+    client.post("/app/settings", data={
+        "csrf": token, "b": "hawkeye-hvac", "name": "Hawkeye HVAC", "owner_name": "Mike", "hours": "24/7",
+        "faq": "Service call $79\n- Free estimates", "ring_seconds": "60", "followups_enabled": "1",
+        "avg_job_value": "500", "forward_mode": "missed_only"})
+    from app import db
+    b = db.get_business("hawkeye-hvac")
+    assert b["name"] == "Hawkeye HVAC" and b["hours"] == "24/7" and b["ring_seconds"] == 30
+    assert json.loads(b["faq"]) == ["Service call $79", "Free estimates"]
+    assert b["reminders_enabled"] == 0 and b["followups_enabled"] == 1 and b["forward_mode"] == "missed_only"
+    assert client.get("/app/report?b=hawkeye-hvac").status_code == 200
+
+
+# ---------------------------------------------------------------- follow-ups / reminders
+def test_quote_schedules_followups_and_reply_cancels(client):
+    lead = complete_intake(client)
+    sms(client, f"QUOTED {lead['id']} $4,500", sender=OWNER)
+    from app import db
+    pending = [s for s in db.lead_scheduled(lead["id"]) if s["status"] == "pending"]
+    assert [s["kind"] for s in pending] == ["followup"] * 3
+    assert "$4,500" in pending[0]["body"]
+    first = datetime.fromisoformat(pending[0]["send_at"]).astimezone(CHI)
+    assert first.hour == 10
+    assert "follow up" in texts_to(OWNER)[-1]
+
+    sms(client, "Can you do it for 4000?")
+    assert all(s["status"] == "cancelled" for s in db.lead_scheduled(lead["id"]))
+    assert "4000" in texts_to(OWNER)[-1]
+
+
+def test_due_followup_sends_and_respects_send_window(client):
+    from app import db, services
+    lead = complete_intake(client)
+    biz = db.get_business("hawkeye-hvac")
+    services.set_lead_status(biz, lead, "quoted", quote_amount=900)
+    first = db.lead_scheduled(lead["id"])[0]
+    due = datetime.fromisoformat(first["send_at"])
+
+    # Run at 11pm Chicago after it was due: deferred to 8am next day, not sent.
+    late = due.astimezone(CHI).replace(hour=23, minute=0)
+    assert services.process_scheduled(now=late.astimezone(timezone.utc)) == 0
+    moved = db.lead_scheduled(lead["id"])[0]
+    assert datetime.fromisoformat(moved["send_at"]).astimezone(CHI).hour == 8
+
+    # At 8:05am it goes out.
+    morning = datetime.fromisoformat(moved["send_at"]) + timedelta(minutes=5)
+    before = len(texts_to(CUSTOMER))
+    assert services.process_scheduled(now=morning) == 1
+    assert len(texts_to(CUSTOMER)) == before + 1 and "estimate" in texts_to(CUSTOMER)[-1]
+
+
+def test_booking_confirms_and_schedules_reminder_then_done_requests_review(client):
+    from app import db, services
+    lead = complete_intake(client)
+    db.update_business("hawkeye-hvac", maintenance_reminder_months=12)
+    login(client, *ADMIN)
+    token = csrf(client, f"/app/lead/{lead['id']}")
+    appt = (datetime.now(CHI) + timedelta(days=3)).replace(hour=9, minute=0).strftime("%Y-%m-%dT%H:%M")
+    client.post(f"/app/lead/{lead['id']}/action",
+                data={"csrf": token, "action": "booked", "appointment_at": appt, "notify_customer": "1"})
+    assert "you're booked" in texts_to(CUSTOMER)[-1] and "9 AM" in texts_to(CUSTOMER)[-1]
+    reminders = [s for s in db.lead_scheduled(lead["id"]) if s["kind"] == "reminder" and s["status"] == "pending"]
+    assert len(reminders) == 1
+
+    client.post(f"/app/lead/{lead['id']}/onmyway", data={"csrf": token, "minutes": "30"})
+    assert "on the way" in texts_to(CUSTOMER)[-1] and "30 minutes" in texts_to(CUSTOMER)[-1]
+
+    client.post(f"/app/lead/{lead['id']}/action", data={"csrf": token, "action": "done"})
+    assert "Google review" in texts_to(CUSTOMER)[-1]
+    sched = db.lead_scheduled(lead["id"])
+    assert any(s["kind"] == "maintenance" and s["status"] == "pending" for s in sched)
+    assert all(s["status"] == "cancelled" for s in sched if s["kind"] == "reminder")
+
+
+# ---------------------------------------------------------------- sales site
+def test_sales_site_and_demo_request(client):
+    page = client.get("/").text
+    assert "Never lose another job" in page and "$397" in page and 'id="roi"' in page
+    r = client.post("/book-demo", data={"name": "Pat", "business_name": "Pat's Pest", "phone": "5155550111"},
+                    follow_redirects=False)
+    assert r.headers["location"].startswith("/?booked=1")
+    client.post("/book-demo", data={"name": "Bot", "phone": "1", "website": "spam.com"})
+    from app import db
+    reqs = db.list_demo_requests()
+    assert [d["name"] for d in reqs] == ["Pat"]
+    login(client, *ADMIN)
+    assert "Pat&#39;s Pest" in client.get("/admin").text or "Pat's Pest" in client.get("/admin").text
+    assert client.get("/manifest.webmanifest").json()["start_url"] == "/app"
+
+
+# ---------------------------------------------------------------- billing
+def test_stripe_checkout_and_webhook(client, monkeypatch):
+    from app import billing, config, db
+    config.settings.stripe_secret_key = "sk_test_x"
+    config.settings.stripe_webhook_secret = "whsec_x"
+    site = config.settings.site()
+    site["plans"][1]["stripe_monthly_price_id"] = "price_month"
+    site["plans"][1]["stripe_setup_price_id"] = "price_setup"
+    monkeypatch.setattr(config.settings, "site", lambda: site)
+
+    created = {}
+
+    class FakeSession:
+        @staticmethod
+        def create(**kw):
+            created.update(kw)
+            return SimpleNamespace(url="https://checkout.stripe.test/abc")
+
+    def construct_event(payload, sig, secret):
+        assert sig == "good" and secret == "whsec_x"
+        return json.loads(payload)
+
+    fake = SimpleNamespace(checkout=SimpleNamespace(Session=FakeSession),
+                           Webhook=SimpleNamespace(construct_event=construct_event))
+    monkeypatch.setattr(billing, "_stripe", lambda: fake)
+
+    login(client, *ADMIN)
+    token = csrf(client, "/admin/clients/hawkeye-hvac")
+    r = client.post("/admin/clients/hawkeye-hvac/payment-link", data={"csrf": token, "plan": "pro", "send_text": "1"},
+                    follow_redirects=False)
+    assert "checkout.stripe.test" in r.headers["location"]
+    assert [i["price"] for i in created["line_items"]] == ["price_month", "price_setup"]
+    assert created["client_reference_id"] == "hawkeye-hvac"
+    assert "checkout.stripe.test" in texts_to(OWNER)[-1]
+
+    event = {"type": "checkout.session.completed", "data": {"object": {
+        "client_reference_id": "hawkeye-hvac", "customer": "cus_1", "subscription": "sub_1"}}}
+    assert client.post("/stripe/webhook", content=json.dumps(event), headers={"stripe-signature": "good"}).status_code == 200
+    b = db.get_business("hawkeye-hvac")
+    assert b["billing_status"] == "active" and b["stripe_customer_id"] == "cus_1"
+
+    event = {"type": "customer.subscription.updated", "data": {"object": {
+        "id": "sub_1", "customer": "cus_1", "status": "past_due", "metadata": {"business_id": "hawkeye-hvac"}}}}
+    client.post("/stripe/webhook", content=json.dumps(event), headers={"stripe-signature": "good"})
+    assert db.get_business("hawkeye-hvac")["billing_status"] == "past_due"
+    config.settings.stripe_secret_key = ""
+
+
+def test_paused_client_ignores_calls(client):
+    from app import db
+    db.update_business("hawkeye-hvac", active=0)
+    r = client.post("/twilio/voice", data={"To": "+15555550100", "From": CUSTOMER, "CallSid": "CAx"})
+    assert "not in service" in r.text

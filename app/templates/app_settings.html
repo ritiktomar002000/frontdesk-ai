@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Settings · {{ biz.name }}{% endblock %}
+{% block nav %}{% set active = 'settings' %}{% include "_app_nav.html" %}{% endblock %}
+{% block body %}
+<div class="narrow">
+  {% if saved %}<div class="alert ok">Settings saved.</div>{% endif %}
+  <form method="post" action="/app/settings">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="b" value="{{ biz.id }}">
+
+    <div class="card">
+      <h2>Your business</h2>
+      <p class="small muted">The receptionist uses this to answer customers.</p>
+      <label>Business name</label><input type="text" name="name" value="{{ biz.name }}" required>
+      <label>Your first name <span class="hint">(customers see "Mike will call you back")</span></label><input type="text" name="owner_name" value="{{ biz.owner_name or '' }}">
+      <label>What you do</label><input type="text" name="trade" value="{{ biz.trade or '' }}" placeholder="Heating, cooling and water heaters">
+      <label>Service area</label><input type="text" name="service_area" value="{{ biz.service_area or '' }}" placeholder="Des Moines, Ankeny, Urbandale">
+      <label>Hours</label><input type="text" name="hours" value="{{ biz.hours or '' }}" placeholder="Mon-Fri 7am-6pm, emergencies 24/7">
+      <label>Prices and answers the receptionist may give <span class="hint">(one per line; it won't quote anything else)</span></label>
+      <textarea name="faq" rows="6" placeholder="Service call fee is $89, waived with repair.&#10;Free estimates on new systems.">{{ faq }}</textarea>
+    </div>
+
+    <div class="card">
+      <h2>Calls</h2>
+      <label>Your cell phone <span class="hint">(alerts go here)</span></label><input type="tel" name="owner_phone" value="{{ biz.owner_phone|pretty }}">
+      <label>How calls reach us</label>
+      <select name="forward_mode">
+        <option value="missed_only" {{ 'selected' if biz.forward_mode == 'missed_only' }}>I keep my number; it forwards calls I don't answer</option>
+        <option value="ring_owner" {{ 'selected' if biz.forward_mode != 'missed_only' }}>Customers call my FrontDesk number; it rings me first</option>
+      </select>
+      <p class="small muted">Your FrontDesk number: <b>{{ biz.twilio_number|pretty }}</b></p>
+      <label>Ring me for how many seconds before texting the caller?</label>
+      <input type="number" name="ring_seconds" min="8" max="30" value="{{ biz.ring_seconds or 18 }}">
+      <label class="check"><input type="checkbox" name="screen_calls" value="1" {{ 'checked' if biz.screen_calls }}> "Press 1 to take the call" (so your voicemail never swallows a customer)</label>
+      <label class="check"><input type="checkbox" name="notify_owner_on_missed_call" value="1" {{ 'checked' if biz.notify_owner_on_missed_call }}> Text me the moment a call is missed</label>
+    </div>
+
+    <div class="card">
+      <h2>Automatic texts</h2>
+      <label class="check"><input type="checkbox" name="followups_enabled" value="1" {{ 'checked' if biz.followups_enabled }}> Follow up on estimates after 2, 5 and 10 days</label>
+      <label class="check"><input type="checkbox" name="reminders_enabled" value="1" {{ 'checked' if biz.reminders_enabled }}> Appointment reminder the day before</label>
+      <label>Google review link <span class="hint">(Google Business Profile &rarr; "Ask for reviews")</span></label>
+      <input type="url" name="google_review_url" value="{{ biz.google_review_url or '' }}" placeholder="https://g.page/r/.../review">
+      <label>Maintenance reminder after a job</label>
+      <div class="row">
+        <select name="maintenance_reminder_months" style="flex:1">
+          {% for m, t in [(0,'Off'),(6,'After 6 months'),(12,'After 12 months')] %}<option value="{{ m }}" {{ 'selected' if (biz.maintenance_reminder_months or 0) == m }}>{{ t }}</option>{% endfor %}
+        </select>
+        <input type="text" name="maintenance_service_name" value="{{ biz.maintenance_service_name or 'tune-up' }}" style="flex:1" placeholder="tune-up">
+      </div>
+      <label>Evening summary text at</label>
+      <select name="daily_summary_hour">{% for h in range(16, 23) %}<option value="{{ h }}" {{ 'selected' if biz.daily_summary_hour == h }}>{{ h - 12 }}:00 pm</option>{% endfor %}</select>
+      <label>Average job value <span class="hint">(for your results page)</span></label>
+      <input type="number" name="avg_job_value" min="0" value="{{ biz.avg_job_value or 350 }}">
+      <input type="hidden" name="timezone" value="{{ biz.timezone or 'America/Chicago' }}">
+    </div>
+    <button class="block">Save settings</button>
+  </form>
+
+  {% if billing_on %}
+  <div class="card" style="margin-top:14px">
+    <h2>Billing</h2>
+    <p class="muted small">Status: <span class="pill b-{{ biz.billing_status or 'none' }}">{{ biz.billing_status or 'not started' }}</span></p>
+    <a class="btn ghost block" href="/app/billing{{ bq }}">{{ 'Manage billing and invoices' if biz.stripe_customer_id else 'Start subscription' }}</a>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

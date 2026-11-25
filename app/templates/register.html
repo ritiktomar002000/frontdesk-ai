@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Get started · {{ site.brand }}{% endblock %}
+{% block body %}
+<div class="narrow">
+  <a class="logo" href="/"><img src="/icon.svg" alt="">{{ site.brand }}</a>
+  <h1 style="margin-top:24px">Get started</h1>
+  {% if submitted %}
+    <div class="alert ok"><b>Thanks, {{ site.brand }} has your signup request.</b></div>
+    <p>We'll review your details and contact you to finish setup. You will not be charged and no account or phone number is activated until you approve the setup.</p>
+    <a class="btn ghost" href="/">Back to home</a>
+  {% else %}
+    <p class="muted">Choose a plan and tell us about your business. We'll review the request and contact you before setting up billing or a phone number.</p>
+    {% if plans %}
+    <form method="post" action="/register" class="card">
+      <div class="hp"><label>Website</label><input type="text" name="website" tabindex="-1" autocomplete="off"></div>
+      <label>Your name</label><input type="text" name="name" maxlength="100" autocomplete="name" required>
+      <label>Business name</label><input type="text" name="business_name" maxlength="120" autocomplete="organization" required>
+      <label>Trade</label>
+      <select name="trade" required>
+        <option value="">Choose one</option><option>HVAC</option><option>Plumbing</option><option>Electrical</option>
+        <option>Pest control</option><option>Roofing</option><option>Cleaning</option><option>Other</option>
+      </select>
+      <label>Service area <span class="hint">(optional)</span></label><input type="text" name="service_area" maxlength="120">
+      <label>Mobile phone</label><input type="tel" name="phone" autocomplete="tel" required>
+      <label>Email</label><input type="email" name="email" maxlength="120" autocomplete="email" required>
+      <label>Plan</label>
+      <select name="plan" required>
+        {% for p in plans %}
+        <option value="{{ p.id }}" {{ 'selected' if p.id == selected_plan }}>{{ p.name }} - ${{ p.monthly }}/month + ${{ p.setup }} setup</option>
+        {% endfor %}
+      </select>
+      <label class="check"><input type="checkbox" name="consent" value="1" required style="width:20px;height:20px">
+        I agree to be contacted by phone or email about this signup request. This request does not start billing or activate service.
+      </label>
+      <button class="block">Send signup request</button>
+    </form>
+    {% else %}
+    <div class="alert warn">Signup is unavailable because no plans are configured. Please contact us for help.</div>
+    {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

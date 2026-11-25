@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block nav %}{% set active = 'demo' %}{% include "_admin_nav.html" %}{% endblock %}
+{% block title %}Live demo · {{ site.brand }}{% endblock %}
+{% block body %}
+<div class="wrap">
+<style>
+  .phones { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px; }
+  .phone { background:#fff; border:1px solid var(--line); border-radius:24px; padding:14px; display:flex; flex-direction:column; height:600px; }
+  .phone h3 { margin:0 0 2px; font-size:15px; } .phone .sub { color:var(--muted); font-size:12px; margin-bottom:8px; }
+  .scroll { flex:1; overflow-y:auto; display:flex; flex-direction:column; padding:4px; }
+  .compose { display:flex; gap:6px; margin-top:8px; } .compose input { flex:1; }
+  .owner .b-out { background:#079455; }
+  .lead-box { font-size:13px; }
+</style>
+
+<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+  <form method="get"><select name="business" onchange="this.form.submit()">
+    {% for b in businesses %}<option value="{{ b.id }}" {% if current and b.id == current.id %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
+  </select></form>
+  <button onclick="missedCall()">Simulate a missed call</button>
+  <button class="ghost" onclick="resetDemo()">Reset</button>
+  <span class="muted">{{ 'Claude is on' if ai_on else 'Scripted receptionist (add ANTHROPIC_API_KEY for AI)' }} &middot; demo texts are never really sent</span>
+</div>
+
+<div class="phones">
+  <div class="phone">
+    <h3>Customer's phone</h3><div class="sub">{{ customer|pretty }} (fictional)</div>
+    <div class="scroll" id="cust"></div>
+    <form class="compose" onsubmit="send(event,false)"><input type="text" id="custMsg" placeholder="Text as the customer..." autocomplete="off"><button>Send</button></form>
+  </div>
+  <div class="phone owner">
+    <h3>{{ current.owner_name if current else 'Owner' }}'s phone (owner)</h3><div class="sub">Try: LEADS, DONE 1, SUMMARY</div>
+    <div class="scroll" id="own"></div>
+    <form class="compose" onsubmit="send(event,true)"><input type="text" id="ownMsg" placeholder="Text as the owner..." autocomplete="off"><button>Send</button></form>
+  </div>
+  <div class="card lead-box" id="lead"></div>
+</div>
+
+<script>
+const BIZ = {{ (current.id if current else '')|tojson }}, PHONE = {{ customer|tojson }};
+function esc(s){return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+function draw(el, msgs){
+  el.innerHTML = msgs.map(m=>`<div class="bubble ${m.dir==='in'?'b-out':'b-in'}">${esc(m.body)}</div>`).join('') || '<div class="muted">No messages yet</div>';
+  el.scrollTop = el.scrollHeight;
+}
+function render(s){
+  // Customer view: messages FROM the customer appear on the right.
+  draw(document.getElementById('cust'), s.customer);
+  draw(document.getElementById('own'), s.owner);
+  const l = s.lead, box = document.getElementById('lead');
+  box.innerHTML = l ? `<b>Request #${l.id}</b> <span class="pill s-${l.status}">${l.status}</span>
+    ${l.urgency?`<span class="pill u-${l.urgency}">${l.urgency}</span>`:''}<br>
+    Name: ${esc(l.name)||'-'}<br>Issue: ${esc(l.issue)||'-'}<br>Address: ${esc(l.address)||'-'}<br>Wants: ${esc(l.preferred_time)||'-'}<br>
+    <a href="/app/lead/${l.id}?b=${encodeURIComponent(BIZ)}">Open in owner app</a>` : '<span class="muted">The request the receptionist collects will show here.</span>';
+}
+async function post(url, data){
+  const fd = new FormData(); fd.append('business', BIZ); fd.append('phone', PHONE);
+  for (const k in data) fd.append(k, data[k]);
+  const r = await fetch(url, {method:'POST', body:fd}); render(await r.json());
+}
+function missedCall(){ post('/demo/api/missed-call', {}); }
+function resetDemo(){ post('/demo/api/reset', {}); }
+function send(e, asOwner){
+  e.preventDefault();
+  const input = document.getElementById(asOwner?'ownMsg':'custMsg'); const body = input.value.trim(); if(!body) return;
+  input.value=''; post('/demo/api/sms', {body, as_owner: asOwner});
+}
+async function refresh(){ if(!BIZ) return; const r = await fetch(`/demo/api/state?business=${encodeURIComponent(BIZ)}&phone=${encodeURIComponent(PHONE)}`); render(await r.json()); }
+refresh(); setInterval(refresh, 4000);
+</script>
+</div>
+{% endblock %}

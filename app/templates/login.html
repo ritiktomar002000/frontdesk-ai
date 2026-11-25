@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Log in · {{ site.brand }}{% endblock %}
+{% block body %}
+<div class="narrow" style="max-width:420px;padding-top:56px">
+  <div class="center" style="margin-bottom:18px"><img src="/icon.svg" width="56" height="56" alt=""><h1 style="margin-top:10px">{{ site.brand }}</h1></div>
+  <div class="card">
+    {% if error %}<div class="alert warn">That email and password don't match.</div>{% endif %}
+    <form method="post" action="/login">
+      <input type="hidden" name="next" value="{{ next }}">
+      <label>Email</label><input type="email" name="email" autocomplete="email" required autofocus>
+      <label>Password</label><input type="password" name="password" autocomplete="current-password" required>
+      <button class="block" style="margin-top:16px">Log in</button>
+    </form>
+  </div>
+  <p class="center small muted">Forgot your password? Text or call us and we'll send a new link.</p>
+</div>
+{% endblock %}

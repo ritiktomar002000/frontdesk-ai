@@ -1,0 +1,41 @@
+{
+  "brand": "FrontDesk AI",
+  "tagline": "Never lose another job to a missed call.",
+  "city": "Des Moines",
+  "terms": "Month-to-month. Cancel anytime.",
+  "contact_phone": "",
+  "contact_email": "",
+  "plans": [
+    {
+      "id": "starter",
+      "name": "Starter",
+      "monthly": 197,
+      "setup": 299,
+      "features": [
+        "Instant text-back on every missed call",
+        "Every new request texted to your phone",
+        "Google review requests after each job",
+        "Evening summary text"
+      ],
+      "stripe_monthly_price_id": "",
+      "stripe_setup_price_id": ""
+    },
+    {
+      "id": "pro",
+      "name": "Pro",
+      "monthly": 397,
+      "setup": 499,
+      "highlight": true,
+      "features": [
+        "Everything in Starter",
+        "AI receptionist collects name, address, problem and time",
+        "Automatic estimate follow-ups",
+        "Appointment confirmations and reminders",
+        "Yearly maintenance reminders",
+        "Monthly results report"
+      ],
+      "stripe_monthly_price_id": "",
+      "stripe_setup_price_id": ""
+    }
+  ]
+}
