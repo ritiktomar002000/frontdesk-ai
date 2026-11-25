@@ -11,7 +11,7 @@ sys.path.insert(0, ROOT)
 BIZ_NUMBER = "+15555550100"
 OWNER = "+15555550199"
 CUSTOMER = "+15555550123"
-ADMIN = ("admin@test.dev", "testpass")
+ADMIN = ("admin@test.dev", "Test-passphrase-91")
 
 
 @pytest.fixture()
@@ -23,6 +23,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     monkeypatch.setenv("ADMIN_EMAIL", ADMIN[0])
     monkeypatch.setenv("ADMIN_PASSWORD", ADMIN[1])
+    monkeypatch.setenv("SECRET_KEY", "test-session-secret-key-long-enough")
     monkeypatch.setenv("CRON_SECRET", "cronkey")
     monkeypatch.setenv("ENABLE_SCHEDULER", "false")
     monkeypatch.setenv("STRIPE_SECRET_KEY", "")

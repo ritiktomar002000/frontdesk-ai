@@ -1,5 +1,7 @@
 """Settings, read from environment variables (see .env.example)."""
 import os
+import re
+from urllib.parse import urlsplit
 
 try:  # read a local .env file if present
     from dotenv import load_dotenv
@@ -51,6 +53,36 @@ class Settings:
         self.cron_secret = os.getenv("CRON_SECRET", "")
         self.public_base_url = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
         self.enable_scheduler = _bool(os.getenv("ENABLE_SCHEDULER"), True)
+
+    def validate(self):
+        problems = []
+        if (not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", self.admin_email)
+                or self.admin_email.lower() in {"admin@example.com", "you@example.com"}):
+            problems.append("ADMIN_EMAIL must be a valid email address")
+        password_lower = self.admin_password.lower()
+        if (len(self.admin_password) < 12
+                or password_lower in {"changeme", "password", "admin", "pick-one"}
+                or password_lower.startswith(("replace-with-", "use-a-unique-password"))):
+            problems.append("ADMIN_PASSWORD must be a unique password of at least 12 characters")
+        if len(self.secret_key) < 32 or self.secret_key == "dev-only-change-me":
+            problems.append("SECRET_KEY must be a random value of at least 32 characters")
+        if bool(self.twilio_sid) != bool(self.twilio_token):
+            problems.append("TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN must be configured together")
+        if bool(self.stripe_secret_key) != bool(self.stripe_webhook_secret):
+            problems.append("STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET must be configured together")
+
+        if not self.demo_mode:
+            parsed_url = urlsplit(self.public_base_url)
+            if (parsed_url.scheme != "https" or not parsed_url.netloc or parsed_url.path not in ("", "/")
+                    or parsed_url.query or parsed_url.fragment):
+                problems.append("PUBLIC_BASE_URL must be an HTTPS origin without a path or query")
+            if not self.twilio_sid or not self.twilio_token:
+                problems.append("Twilio credentials are required when DEMO_MODE=false")
+            if not self.validate_twilio:
+                problems.append("VALIDATE_TWILIO_SIGNATURE must be enabled when DEMO_MODE=false")
+
+        if problems:
+            raise RuntimeError("Invalid application configuration: " + "; ".join(problems))
 
     def site(self):
         import json

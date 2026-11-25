@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from conftest import ADMIN, CUSTOMER, OWNER, complete_intake, csrf, login, sms, texts_to
 
 CHI = ZoneInfo("America/Chicago")
@@ -150,6 +152,8 @@ def test_booking_confirms_and_schedules_reminder_then_done_requests_review(clien
 def test_sales_site_and_demo_request(client):
     page = client.get("/").text
     assert "Never lose another job" in page and "$397" in page and 'id="roi"' in page
+    assert "estimate, not a promise" in page
+    assert "free two-week missed-call count" not in page
     r = client.post("/book-demo", data={"name": "Pat", "business_name": "Pat's Pest", "phone": "5155550111"},
                     follow_redirects=False)
     assert r.headers["location"].startswith("/?booked=1")
@@ -165,6 +169,7 @@ def test_sales_site_and_demo_request(client):
 # ---------------------------------------------------------------- billing
 def test_stripe_checkout_and_webhook(client, monkeypatch):
     from app import billing, config, db
+    config.settings.demo_mode = False
     config.settings.stripe_secret_key = "sk_test_x"
     config.settings.stripe_webhook_secret = "whsec_x"
     site = config.settings.site()
@@ -208,6 +213,48 @@ def test_stripe_checkout_and_webhook(client, monkeypatch):
     client.post("/stripe/webhook", content=json.dumps(event), headers={"stripe-signature": "good"})
     assert db.get_business("hawkeye-hvac")["billing_status"] == "past_due"
     config.settings.stripe_secret_key = ""
+    config.settings.stripe_webhook_secret = ""
+    config.settings.demo_mode = True
+
+
+def test_demo_mode_disables_paid_ai_and_billing(client, monkeypatch):
+    from app import ai, billing, config, db
+
+    config.settings.anthropic_key = "sk-test"
+    config.settings.stripe_secret_key = "sk_test"
+    config.settings.stripe_webhook_secret = "whsec_test"
+    monkeypatch.setattr(ai, "_claude", lambda: pytest.fail("demo mode must not call Anthropic"))
+
+    assert not ai.enabled()
+    assert not billing.enabled()
+    result = ai.receptionist_turn(db.get_business("hawkeye-hvac"), {}, [], "No heat")
+    assert result["reply"] and result["fields"]["issue"] == "No heat"
+    assert client.get("/health").json()["ai"] is False
+
+    login(client, *ADMIN)
+    token = csrf(client, "/admin/clients/hawkeye-hvac")
+    response = client.post("/admin/clients/hawkeye-hvac/payment-link",
+                           data={"csrf": token, "plan": "pro"}, follow_redirects=False)
+    assert response.status_code == 404
+
+
+def test_settings_validation_rejects_unsafe_production_configuration(client):
+    from app import config
+
+    settings = config.settings
+    settings.admin_password = "changeme"
+    settings.secret_key = "dev-only-change-me"
+    with pytest.raises(RuntimeError, match="ADMIN_PASSWORD.*SECRET_KEY"):
+        settings.validate()
+
+    settings.admin_password = ADMIN[1]
+    settings.secret_key = "test-session-secret-key-long-enough"
+    settings.demo_mode = False
+    settings.public_base_url = "http://example.test"
+    settings.twilio_sid = ""
+    settings.twilio_token = ""
+    with pytest.raises(RuntimeError, match="HTTPS origin.*Twilio credentials"):
+        settings.validate()
 
 
 def test_paused_client_ignores_calls(client):

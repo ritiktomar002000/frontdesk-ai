@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from twilio.twiml.voice_response import Gather, VoiceResponse
 
-from . import auth, billing, db, provisioning, services
+from . import ai, auth, billing, db, provisioning, services
 from .auth import LoginRequired, check_csrf, csrf_token, require_admin, require_user
 from .config import settings
 from .messaging import force_demo, send_sms
@@ -46,6 +46,7 @@ async def _scheduler():
 
 @asynccontextmanager
 async def lifespan(app):
+    settings.validate()
     db.init_db()
     n = db.load_businesses_from_file()  # the fictional demo business used on /demo
     auth.ensure_admin()
@@ -152,7 +153,7 @@ def register_request(name: str = Form(""), business_name: str = Form(""), phone:
 
 @app.get("/health")
 def health():
-    return {"ok": True, "demo_mode": settings.demo_mode, "ai": bool(settings.anthropic_key),
+    return {"ok": True, "demo_mode": settings.demo_mode, "ai": ai.enabled(),
             "billing": billing.enabled()}
 
 
@@ -482,6 +483,8 @@ def admin_reinvite(request: Request, biz_id: str, user_id: int = Form(...), csrf
 def admin_payment_link(request: Request, biz_id: str, plan: str = Form(""), csrf: str = Form(""),
                        send_text: str = Form(""), user=Depends(require_admin)):
     check_csrf(request, csrf)
+    if not billing.enabled():
+        raise HTTPException(404)
     biz = db.get_business(biz_id)
     if not biz:
         raise HTTPException(404)
@@ -684,7 +687,7 @@ def demo_page(request: Request, business: str = "", user=Depends(require_admin))
     businesses = db.list_businesses()
     current = db.get_business(business) if business else (businesses[0] if businesses else None)
     return render(request, "demo.html", businesses=businesses, current=current, customer=DEMO_CUSTOMER,
-                  ai_on=bool(settings.anthropic_key))
+                  ai_on=ai.enabled())
 
 
 def _demo_biz(business_id):

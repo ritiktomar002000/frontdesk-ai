@@ -8,7 +8,7 @@ log = logging.getLogger("frontdesk.billing")
 
 
 def enabled():
-    return bool(settings.stripe_secret_key)
+    return bool(settings.stripe_secret_key and not settings.demo_mode)
 
 
 def _stripe():

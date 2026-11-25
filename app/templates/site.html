@@ -76,7 +76,7 @@
 </div></div>
 
 <section id="how"><div class="in">
-  <div class="center-h"><h2>Every missed call becomes a booked job, or at least a real chance at one.</h2>
+  <div class="center-h"><h2>Every missed call gets a quick response and a chance to become a booked job.</h2>
     <p>Many callers won't leave a voicemail. They just call the next company on Google. {{ site.brand }} gets back to them before they do.</p></div>
   <div class="steps">
     <div class="card step"><div class="num">1</div><h3>You can't pick up</h3><p class="muted">Your phone rings like always. If you don't answer, the call comes to us. You keep your number.</p></div>
@@ -93,10 +93,10 @@
     <div class="card"><h3>Emergency safety rules</h3><p>Gas smell or CO alarm? Customers are told to get out and call 911, and you get an urgent alert.</p></div>
     <div class="card"><h3>Estimate follow-ups</h3><p>Automatic, polite check-ins on quotes, which stop the moment the customer replies.</p></div>
     <div class="card"><h3>Reminders and "on my way"</h3><p>Booking confirmations, day-before reminders and ETA texts mean fewer no-shows.</p></div>
-    <div class="card"><h3>More Google reviews</h3><p>One tap after each job sends a review request. More reviews, higher on Google Maps.</p></div>
+    <div class="card"><h3>Make reviews easier</h3><p>After a job, send customers a direct link to leave a review if they choose.</p></div>
     <div class="card"><h3>Simple phone app</h3><p>See every request, text customers from your business number, and mark jobs booked or done.</p></div>
     <div class="card"><h3>Evening summary</h3><p>One text each night: new requests and who still needs a call back.</p></div>
-    <div class="card"><h3>Local setup and support</h3><p>We set everything up with you in person in {{ site.city or 'your area' }}. You don't touch any tech.</p></div>
+    <div class="card"><h3>Guided setup</h3><p>Follow a simple checklist for call forwarding, business FAQs and a test call before inviting customers.</p></div>
   </div>
 </div></section>
 
@@ -107,14 +107,14 @@
       <label>Calls you miss per week <span class="val" id="v-missed"></span></label><input type="range" id="missed" min="1" max="40" value="8">
       <label>Average job value <span class="val" id="v-job"></span></label><input type="range" id="job" min="100" max="5000" step="50" value="450">
       <label>Share of those callers you'd win back <span class="val" id="v-win"></span></label><input type="range" id="win" min="5" max="60" step="5" value="25">
-      <p class="small muted" style="margin-top:14px">Not sure how many calls you miss? Most owners aren't. We'll track it free for two weeks so you can see the real number.</p>
+      <p class="small muted" style="margin-top:14px">This is an estimate, not a promise. Compare it with your call history to decide whether missed-call follow-up could help.</p>
     </div>
     <div class="out">
       <div style="opacity:.8">Estimated work you could win back each month</div>
       <div class="big" id="out-month">$0</div>
       <div style="opacity:.85" id="out-year"></div>
       <div style="margin-top:16px;padding-top:16px;border-top:1px solid rgba(255,255,255,.18);opacity:.9" id="out-plan"></div>
-      <a class="btn" style="margin-top:18px;background:#fff;color:var(--ink)" href="#demo">Get my free missed-call count</a>
+      <a class="btn" style="margin-top:18px;background:#fff;color:var(--ink)" href="#demo">Talk through my call flow</a>
     </div>
   </div>
 </div></section>
@@ -150,7 +150,7 @@
 <section id="demo" class="alt"><div class="in demo">
   <div>
     <h2 style="font-size:34px">See it work on your own phone</h2>
-    <p style="font-size:18px;color:var(--ink2)">In 15 minutes we'll show you exactly what your customers would see, and set up a free two-week missed-call count for your business.</p>
+    <p style="font-size:18px;color:var(--ink2)">In 15 minutes, we'll walk through the customer experience and explain what setup would look like for your business. No account or phone number is activated until you approve setup.</p>
     {% if site.contact_phone %}<p>Or call/text <a href="tel:{{ site.contact_phone }}"><b>{{ site.contact_phone }}</b></a></p>{% endif %}
   </div>
   <div class="card" style="margin:0">

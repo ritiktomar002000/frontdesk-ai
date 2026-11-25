@@ -165,6 +165,10 @@ def _to_claude_messages(history):
 _anthropic_client = None
 
 
+def enabled():
+    return bool(settings.anthropic_key and not settings.demo_mode)
+
+
 def _claude():
     global _anthropic_client
     if _anthropic_client is None:
@@ -198,7 +202,7 @@ def claude_turn(business, lead, history):
 def receptionist_turn(business, lead, history, incoming):
     """Return {'reply', 'fields', 'complete'} for the latest customer text."""
     result = None
-    if settings.anthropic_key:
+    if enabled():
         try:
             result = claude_turn(business, lead, history)
         except Exception:

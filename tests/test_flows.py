@@ -149,6 +149,7 @@ def test_demo_endpoints(client):
 
 def test_claude_path_uses_tool_output(client, monkeypatch):
     from app import ai, config
+    config.settings.demo_mode = False
     config.settings.anthropic_key = "sk-test"
 
     class FakeMessages:
@@ -169,6 +170,7 @@ def test_claude_path_uses_tool_output(client, monkeypatch):
     assert lead["status"] == "new" and lead["name"] == "Ana Ruiz"
     assert "Ana Ruiz" in texts_to(OWNER)[-1]
     config.settings.anthropic_key = ""
+    config.settings.demo_mode = True
 
 
 def test_missed_only_mode_skips_ringing_owner(client):

@@ -34,8 +34,10 @@ Set-Location .\frontdesk-ai
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-$env:ADMIN_EMAIL = "you@example.com"
-$env:ADMIN_PASSWORD = "pick-one"
+$env:ADMIN_EMAIL = Read-Host "Your admin email"
+$securePassword = Read-Host "Create a unique admin password (at least 12 characters)" -AsSecureString
+$env:ADMIN_PASSWORD = (New-Object System.Net.NetworkCredential("", $securePassword)).Password
+$env:SECRET_KEY = (& .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(48))")
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
@@ -45,14 +47,20 @@ Keep the server running in that terminal and open http://localhost:8000. Start t
 
 ```bash
 pip install -r requirements.txt
-ADMIN_EMAIL=you@example.com ADMIN_PASSWORD=pick-one uvicorn app.main:app --reload
+read -r -p "Your admin email: " ADMIN_EMAIL
+export ADMIN_EMAIL
+read -r -s -p "Create a unique admin password (at least 12 characters): " ADMIN_PASSWORD
+printf '\n'
+export ADMIN_PASSWORD
+export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+uvicorn app.main:app --reload
 ```
 
 Log in at `/login`, then try `/demo`. Run the tests with `pytest -q` (or `.\.venv\Scripts\python.exe -m pytest -q` in the Windows environment above).
 
 ## Adding a client (about 2 minutes, from your phone)
 
-1. **Admin → + New client.** Enter the business, the owner's email and cell, and a plan. The app buys a local 515 number and wires it up for you.
+1. **Admin → + New client.** Enter the business, the owner's email and cell, and a plan. In live mode with Twilio configured, the app can buy and configure a local 515 number.
 2. **Forward unanswered calls** from the owner's cell to that number (the carrier's "conditional call forwarding"). Test it on the spot.
 3. **Text the owner their invite.** They set a password, then add the app to their home screen.
 4. **Create a payment link** (if Stripe is on) and text it to them.
@@ -74,6 +82,8 @@ Log in at `/login`, then try `/demo`. Run the tests with `pytest -q` (or `.\.ven
 
 ## Notes
 
+- Startup rejects weak or missing admin credentials and session secrets. When `DEMO_MODE=false`, it also requires an HTTPS `PUBLIC_BASE_URL` and Twilio credentials; Stripe secret and webhook keys must be configured together.
+- Demo mode disables outbound calls/texts, Anthropic API calls, Stripe checkout, and number purchases, even if provider keys are present.
 - Twilio webhooks are signature-checked when `DEMO_MODE=false`. Make sure `PUBLIC_BASE_URL` exactly matches your URL.
 - Maintenance reminders count as marketing texts, so only turn them on for customers who've done business with the client. Every one includes "Reply STOP to opt out."
 - Signup requests from `/register` appear in the admin website-requests list. Review them and create approved clients from Admin; requests do not charge customers or purchase a phone number.
