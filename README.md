@@ -74,7 +74,7 @@ Log in at `/login`, then try `/demo`. Run the tests with `pytest -q` (or `.\.ven
    - Create a **Messaging Service** linked to the campaign and copy its `MG...` SID.
 2. **Anthropic:** create an API key at console.anthropic.com and add a few dollars of credit.
 3. **Stripe (optional):** create one Product per plan, each with a monthly recurring Price and a one-time setup Price. Put the price IDs in `site_config.json`. Add a webhook endpoint `https://YOUR-URL/stripe/webhook` for these events: `checkout.session.completed`, `customer.subscription.*`, `invoice.payment_failed`.
-4. **Render:** deploy from `render.yaml`. It runs a Starter instance with a 1 GB persistent disk for the database; Render snapshots disks daily. Set the environment variables listed in `.env.example`. Last of all, set `DEMO_MODE=false`.
+4. **Render:** deploy from `render.yaml`. It runs a Starter instance with a 1 GB persistent disk for the database; Render snapshots disks daily. Set the environment variables listed in `.env.example` in the Render dashboard. Keep `DEMO_MODE=true` while validating the public site. Only set `DEMO_MODE=false` after Twilio credentials, approved A2P messaging, HTTPS `PUBLIC_BASE_URL`, admin credentials, and webhook settings are ready; test inbound and outbound messaging with numbers you control first.
 
 ## Customize
 

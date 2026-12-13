@@ -14,7 +14,7 @@ services:
       - key: DATABASE_PATH
         value: /var/data/frontdesk.db
       - key: DEMO_MODE
-        value: "true"
+        sync: false
       - key: ADMIN_EMAIL
         sync: false
       - key: ADMIN_PASSWORD
