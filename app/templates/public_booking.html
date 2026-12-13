@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Book {{ biz.name }}{% endblock %}
+{% block body %}
+<main class="narrow" style="padding-top:24px">
+  {% if booked %}
+  <div class="alert ok"><b>You're booked.</b> We sent a confirmation text.</div>
+  {% endif %}
+  {% if error %}<div class="alert warn">{{ error }}</div>{% endif %}
+
+  <div class="card">
+    <h1 style="margin-top:0">{{ biz.name }}</h1>
+    {% if biz.trade %}<p class="muted">{{ biz.trade }}</p>{% endif %}
+    {% if biz.service_area %}<p><b>Service area:</b> {{ biz.service_area }}</p>{% endif %}
+    {% if biz.hours %}<p><b>Hours:</b> {{ biz.hours }}</p>{% endif %}
+
+    <form method="post" action="/b/{{ biz.id }}/book">
+      <input type="hidden" name="website" value="">
+      <label>Your name</label>
+      <input name="name" maxlength="100" required autocomplete="name">
+      <label>Phone number</label>
+      <input name="phone" maxlength="30" required autocomplete="tel" placeholder="(515) 555-0123">
+      <label>What do you need?</label>
+      <textarea name="issue" maxlength="500" placeholder="Brief description"></textarea>
+      <label>Service address</label>
+      <input name="address" maxlength="500" autocomplete="street-address">
+      <label>Choose an available time</label>
+      {% if slots %}
+      <select name="appointment_at" required>
+        {% for slot in slots %}
+        <option value="{{ slot.iso }}">{{ slot.label }}</option>
+        {% endfor %}
+      </select>
+      {% else %}
+      <p class="alert warn">No online times are available right now. Please call the business.</p>
+      {% endif %}
+      <label>Notes <span class="hint">(optional)</span></label>
+      <textarea name="notes" maxlength="2000"></textarea>
+      {% if slots %}<button class="block" style="margin-top:12px">Request this appointment</button>{% endif %}
+    </form>
+  </div>
+</main>
+{% endblock %}

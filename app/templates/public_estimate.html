@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Estimate · {{ biz.name }}{% endblock %}
+{% block body %}
+<main class="narrow" style="padding-top:24px">
+  {% if approved %}<div class="alert ok"><b>Approved.</b> The business has been notified.</div>{% endif %}
+  <div class="card">
+    <h1 style="margin-top:0">{{ biz.name }}</h1>
+    <h2>{{ estimate.title }}</h2>
+    {% if estimate.description %}<p>{{ estimate.description }}</p>{% endif %}
+    <p style="font-size:28px;margin:14px 0"><b>{{ estimate.amount|money }}</b></p>
+    {% if estimate.deposit_amount %}
+    <p class="muted">Requested deposit: {{ estimate.deposit_amount|money }}</p>
+    {% endif %}
+    <p class="small muted">Estimate status: {{ estimate.status|replace('_',' ')|capitalize }}</p>
+    {% if estimate.status not in ('approved','paid') %}
+    <form method="post" action="/estimate/{{ estimate.customer_token }}/approve">
+      <button class="block green">Approve estimate</button>
+    </form>
+    {% endif %}
+  </div>
+</main>
+{% endblock %}

@@ -262,3 +262,54 @@ def test_paused_client_ignores_calls(client):
     db.update_business("hawkeye-hvac", active=0)
     r = client.post("/twilio/voice", data={"To": "+15555550100", "From": CUSTOMER, "CallSid": "CAx"})
     assert "not in service" in r.text
+
+
+def test_public_booking_estimate_dispatch_and_team(client):
+    from app import db
+
+    page = client.get("/b/hawkeye-hvac")
+    assert page.status_code == 200
+    assert "Choose an available time" in page.text
+
+    matches = re.findall(r'<option value="([^"]+)">', page.text)
+    assert matches
+    r = client.post("/b/hawkeye-hvac/book", data={
+        "name": "Jamie Lee",
+        "phone": "515-555-0199",
+        "issue": "Furnace not starting",
+        "address": "10 Maple St",
+        "appointment_at": matches[0],
+    }, follow_redirects=False)
+    assert r.status_code == 303
+    lead = db.latest_lead("hawkeye-hvac", "+15155550199")
+    assert lead["status"] == "booked"
+    assert db.appointment_for_lead(lead["id"])
+
+    login(client, *ADMIN)
+    token = csrf(client, f"/app/lead/{lead['id']}")
+    r = client.post(f"/app/lead/{lead['id']}/estimate", data={
+        "csrf": token, "title": "Furnace repair", "amount": "$850", "deposit": "$200",
+        "description": "Replace ignitor and inspect venting",
+    }, follow_redirects=False)
+    assert r.status_code == 303
+    estimate = db.list_estimates(lead_id=lead["id"])[0]
+    estimate_page = client.get(f"/estimate/{estimate['customer_token']}")
+    assert estimate_page.status_code == 200 and "$850" in estimate_page.text
+    client.post(f"/estimate/{estimate['customer_token']}/approve")
+    assert db.get_estimate(estimate["id"])["status"] == "approved"
+
+    token = csrf(client, f"/app/lead/{lead['id']}")
+    client.post(f"/app/lead/{lead['id']}/dispatch", data={
+        "csrf": token, "assigned_to": "Alex", "dispatch_status": "en_route",
+    })
+    assert db.get_lead(lead["id"])["dispatch_status"] == "en_route"
+    assert db.get_lead(lead["id"])["assigned_to"] == "Alex"
+
+    staff_page = client.get("/app/staff")
+    token = csrf(client, "/app/staff")
+    client.post("/app/staff", data={
+        "csrf": token, "name": "Alex Smith", "phone": "515-555-0188", "role": "technician",
+        "b": "hawkeye-hvac",
+    })
+    assert staff_page.status_code == 200
+    assert any(s["name"] == "Alex Smith" for s in db.list_staff("hawkeye-hvac"))

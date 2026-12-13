@@ -20,6 +20,7 @@ Missed-call text-back, an AI text receptionist, and follow-up automation for sma
 - Google review request when a job is marked done, sent to every customer (Google policy-safe)
 - Optional maintenance reminder 6 or 12 months later
 - Evening summary text; results page showing jobs won and estimated value
+- With Twilio, OpenAI, and Anthropic configured in live mode, callers can opt in to call recording; each recording is transcribed, recapped, and turned into editable work tasks with deadlines, assignees, and progress
 - Automated texts only go out between 8am and 8pm local time
 - The owner can run everything by text: `LEADS`, `QUOTED 12 4500`, `BOOKED 12`, `DONE 12`, `LOST 12`, `SUMMARY`
 
@@ -84,6 +85,7 @@ Log in at `/login`, then try `/demo`. Run the tests with `pytest -q` (or `.\.ven
 
 - Startup rejects weak or missing admin credentials and session secrets. When `DEMO_MODE=false`, it also requires an HTTPS `PUBLIC_BASE_URL` and Twilio credentials; Stripe secret and webhook keys must be configured together.
 - Demo mode disables outbound calls/texts, Anthropic API calls, Stripe checkout, and number purchases, even if provider keys are present.
+- Call recaps require `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in live mode. Callers hear a recording notice and must press 1 to agree; calls continue normally without recording if they decline. Recordings remain in Twilio for in-app playback, while transcripts, recaps, and editable task lists are stored in the app. Follow applicable recording-consent laws and your providers' data-retention policies.
 - Twilio webhooks are signature-checked when `DEMO_MODE=false`. Make sure `PUBLIC_BASE_URL` exactly matches your URL.
 - Maintenance reminders count as marketing texts, so only turn them on for customers who've done business with the client. Every one includes "Reply STOP to opt out."
 - Signup requests from `/register` appear in the admin website-requests list. Review them and create approved clients from Admin; requests do not charge customers or purchase a phone number.

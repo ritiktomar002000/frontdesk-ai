@@ -1,7 +1,10 @@
 """Core flows: missed calls, customer texts, owner commands, reviews, daily summary."""
 import logging
+import re
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
+
+import httpx
 
 from . import ai, db
 from .messaging import force_demo, notify_owner, send_sms
@@ -9,6 +12,8 @@ from .config import settings
 from .phones import pretty
 
 log = logging.getLogger("frontdesk.services")
+
+MAX_TRANSCRIPTION_BYTES = 25 * 1024 * 1024
 
 STOP_WORDS = {"stop", "stopall", "unsubscribe", "cancel", "end", "quit", "revoke", "optout"}
 START_WORDS = {"start", "unstop", "yes"}
@@ -75,6 +80,93 @@ def handle_voicemail(business, caller, recording_url):
     return lead
 
 
+def _twilio_recording_url(recording_sid):
+    if not re.fullmatch(r"RE[0-9a-fA-F]{32}", recording_sid or ""):
+        raise ValueError("Invalid Twilio recording ID.")
+    if not settings.twilio_sid or not settings.twilio_token:
+        raise RuntimeError("Twilio recording access is not configured.")
+    return f"https://api.twilio.com/2010-04-01/Accounts/{settings.twilio_sid}/Recordings/{recording_sid}.mp3"
+
+
+def _download_twilio_recording(recording_sid):
+    url = _twilio_recording_url(recording_sid)
+    chunks = []
+    size = 0
+    with httpx.Client(timeout=60, follow_redirects=False) as client:
+        with client.stream("GET", url, auth=(settings.twilio_sid, settings.twilio_token)) as response:
+            if response.status_code != 200:
+                raise RuntimeError(f"Twilio recording download failed ({response.status_code}).")
+            length = response.headers.get("content-length")
+            if length and int(length) > MAX_TRANSCRIPTION_BYTES:
+                raise RuntimeError("Recording exceeds the 25 MB transcription limit.")
+            for chunk in response.iter_bytes():
+                size += len(chunk)
+                if size > MAX_TRANSCRIPTION_BYTES:
+                    raise RuntimeError("Recording exceeds the 25 MB transcription limit.")
+                chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def transcribe_call_recording(recording_sid):
+    if not settings.openai_key:
+        raise RuntimeError("Call transcription requires OPENAI_API_KEY.")
+    audio = _download_twilio_recording(recording_sid)
+    response = httpx.post(
+        "https://api.openai.com/v1/audio/transcriptions",
+        headers={"Authorization": f"Bearer {settings.openai_key}"},
+        data={"model": settings.openai_transcription_model},
+        files={"file": (f"{recording_sid}.mp3", audio, "audio/mpeg")},
+        timeout=180,
+    )
+    if response.status_code != 200:
+        raise RuntimeError(f"OpenAI transcription failed ({response.status_code}).")
+    transcript = str(response.json().get("text") or "").strip()
+    if not transcript:
+        raise RuntimeError("OpenAI returned an empty transcript.")
+    return transcript
+
+
+def delete_call_recording(recording_sid):
+    url = _twilio_recording_url(recording_sid).removesuffix(".mp3")
+    response = httpx.delete(url, auth=(settings.twilio_sid, settings.twilio_token), timeout=30)
+    if response.status_code not in (200, 204):
+        raise RuntimeError(f"Twilio recording deletion failed ({response.status_code}).")
+
+
+def call_recording_audio(recording_sid):
+    return _download_twilio_recording(recording_sid)
+
+
+def process_call_recording(conversation_id):
+    conversation = db.claim_conversation(conversation_id)
+    if not conversation:
+        return
+    try:
+        transcript = conversation.get("transcript") or transcribe_call_recording(conversation["recording_sid"])
+        if not conversation.get("transcript"):
+            db.save_conversation_transcript(conversation_id, transcript)
+        business = db.get_business(conversation["business_id"])
+        if not business:
+            raise RuntimeError("The business for this conversation no longer exists.")
+        recap = ai.conversation_recap(transcript, business, conversation["created_at"])
+        lead = db.get_lead(conversation["lead_id"])
+        lead_updates = {}
+        for field, recap_field in (
+            ("name", "customer_name"),
+            ("issue", "requested_work"),
+            ("address", "service_address"),
+            ("preferred_time", "preferred_time"),
+        ):
+            if not lead.get(field) and recap.get(recap_field):
+                lead_updates[field] = recap[recap_field]
+        if lead_updates:
+            db.update_lead(lead["id"], **lead_updates)
+        db.complete_conversation(conversation_id, recap["summary"], recap["tasks"])
+    except Exception as exc:
+        log.exception("call recording processing failed for conversation %s", conversation_id)
+        db.update_conversation_status(conversation_id, "failed", str(exc)[:300])
+
+
 # ------------------------------------------------------------------ texts
 def _log_in(business, lead_id, sender, body):
     channel = "demo" if force_demo.get() else "inbound"
@@ -114,6 +206,17 @@ def handle_inbound_sms(business, sender, body):
 
     _log_in(business, lead["id"], sender, body)
 
+    if word in {"cancel", "cancel appointment", "cancel booking"}:
+        appointment = db.appointment_for_lead(lead["id"])
+        if appointment:
+            db.update_appointment(appointment["id"], status="cancelled")
+            db.update_lead(lead["id"], status="lost", lost_reason="Customer cancelled")
+            send_sms(business, sender,
+                     f"Your appointment with {business['name']} was cancelled. Reply here if you'd like to rebook.",
+                     lead_id=lead["id"])
+            notify_owner(business, f"Customer cancelled #{lead['id']}.", lead_id=lead["id"])
+            return "cancelled"
+
     if lead["status"] != "collecting":
         # Request already with the owner: just relay. A reply stops estimate follow-ups.
         if lead["status"] == "quoted":
@@ -128,6 +231,12 @@ def handle_inbound_sms(business, sender, body):
     fields = dict(result.get("fields") or {})
     if result.get("complete"):
         fields["status"] = "new"
+    urgency = fields.get("urgency") or lead.get("urgency")
+    if urgency in ("urgent", "emergency"):
+        minutes = 5 if urgency == "emergency" else 15
+        fields["sla_due_at"] = _iso(
+            datetime.now(timezone.utc) + timedelta(minutes=minutes)
+        )
     lead = db.update_lead(lead["id"], **fields)
     send_sms(business, sender, result["reply"], lead_id=lead["id"])
     if result.get("complete"):

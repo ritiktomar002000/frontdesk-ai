@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Work &middot; {{ biz.name }}{% endblock %}
+{% block nav %}{% set active = 'tasks' %}{% include "_app_nav.html" %}{% endblock %}
+{% block body %}
+<div class="narrow">
+  <div class="spread" style="margin-bottom:14px">
+    <div><h1 style="margin:0">Work plan</h1><div class="small muted">{{ biz.name }}</div></div>
+    <a class="btn soft" href="/app{{ bq }}">Requests</a>
+  </div>
+  {% for task in tasks %}
+  {% set progress_row = progress[task.lead_id] %}
+  <form method="post" action="/app/tasks/{{ task.id }}" class="card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="spread">
+      <a href="/app/lead/{{ task.lead_id }}{{ bq }}"><b>{{ task.customer_name or (task.customer_phone|pretty) }}</b></a>
+      <span class="pill">{{ progress_row.done }}/{{ progress_row.total }} done</span>
+    </div>
+    <div class="small muted">{{ task.customer_issue or 'Service request' }} · {{ progress_row.percent }}% complete</div>
+    <div style="height:5px;background:var(--line);border-radius:8px;margin:8px 0 12px">
+      <div style="height:5px;width:{{ progress_row.percent }}%;background:var(--ok);border-radius:8px"></div>
+    </div>
+    <label>Task</label><input type="text" name="title" maxlength="160" required value="{{ task.title }}">
+    <label>Details</label><textarea name="description" style="min-height:60px">{{ task.description or '' }}</textarea>
+    <div class="grid" style="grid-template-columns:1fr 1fr">
+      <div><label>Deadline</label><input type="date" name="due_date" value="{{ task.due_date or '' }}"></div>
+      <div><label>Assigned to</label><input type="text" name="assigned_to" maxlength="100" placeholder="Technician / vendor" value="{{ task.assigned_to or '' }}"></div>
+    </div>
+    <label>Progress</label>
+    <select name="status"><option value="todo" {{ 'selected' if task.status == 'todo' }}>Not started</option>
+      <option value="in_progress" {{ 'selected' if task.status == 'in_progress' }}>In progress</option>
+      <option value="done" {{ 'selected' if task.status == 'done' }}>Done</option></select>
+    <button class="soft block" style="margin-top:10px">Save task</button>
+  </form>
+  {% else %}
+  <div class="card center muted" style="padding:36px 18px">No work tasks yet. Open a customer request to add a task or review call-generated tasks.</div>
+  {% endfor %}
+</div>
+{% endblock %}

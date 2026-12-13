@@ -35,6 +35,8 @@ class Settings:
         # Without an API key the receptionist falls back to a simple scripted flow.
         self.anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
         self.anthropic_model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+        self.openai_key = os.getenv("OPENAI_API_KEY", "")
+        self.openai_transcription_model = os.getenv("OPENAI_TRANSCRIPTION_MODEL", "whisper-1")
 
         # Your own login (the agency admin). Created/updated on startup.
         self.admin_email = os.getenv("ADMIN_EMAIL", "admin@example.com")
@@ -53,6 +55,10 @@ class Settings:
         self.cron_secret = os.getenv("CRON_SECRET", "")
         self.public_base_url = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
         self.enable_scheduler = _bool(os.getenv("ENABLE_SCHEDULER"), True)
+
+    def call_recording_enabled(self):
+        return bool(not self.demo_mode and self.twilio_sid and self.twilio_token
+                    and self.openai_key and self.anthropic_key)
 
     def validate(self):
         problems = []

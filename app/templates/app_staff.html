@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Team · {{ biz.name }}{% endblock %}
+{% block nav %}{% set active = 'staff' %}{% include "_app_nav.html" %}{% endblock %}
+{% block body %}
+<div class="narrow">
+  <div class="card">
+    <h1 style="margin-top:0">Team</h1>
+    {% for person in staff %}
+    <div class="card" style="padding:12px;margin-top:8px">
+      <div class="spread"><b>{{ person.name }}</b><span class="pill">{{ person.role|replace('_',' ')|capitalize }}</span></div>
+      {% if person.phone %}<div class="small muted">{{ person.phone|pretty }}</div>{% endif %}
+    </div>
+    {% else %}<p class="muted">No team members yet.</p>{% endfor %}
+  </div>
+  <div class="card">
+    <h2>Add team member</h2>
+    <form method="post" action="/app/staff">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="b" value="{{ biz.id }}">
+      <label>Name</label><input name="name" maxlength="100" required>
+      <label>Phone <span class="hint">(optional)</span></label><input name="phone" maxlength="30" autocomplete="tel">
+      <label>Role</label>
+      <select name="role"><option value="technician">Technician</option><option value="dispatcher">Dispatcher</option><option value="manager">Manager</option></select>
+      <button class="block" style="margin-top:10px">Add member</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

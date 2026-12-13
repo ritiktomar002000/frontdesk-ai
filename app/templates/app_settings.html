@@ -53,6 +53,17 @@
       <input type="number" name="avg_job_value" min="0" value="{{ biz.avg_job_value or 350 }}">
       <input type="hidden" name="timezone" value="{{ biz.timezone or 'America/Chicago' }}">
     </div>
+    <div class="card">
+      <h2>Public booking</h2>
+      <label class="check"><input type="checkbox" name="public_booking_enabled" value="1" {{ 'checked' if biz.public_booking_enabled }}> Allow customers to book from my public page</label>
+      <p class="small">Public page: <a href="/b/{{ biz.id }}" target="_blank">{{ biz.id }} booking page</a></p>
+      <label>Appointment length</label>
+      <select name="booking_interval_minutes">
+        {% for m in (30,60,90,120) %}<option value="{{ m }}" {{ 'selected' if (biz.booking_interval_minutes or 60) == m }}>{{ m }} minutes</option>{% endfor %}
+      </select>
+      <label>Customers can book how far ahead?</label>
+      <input type="number" name="booking_window_days" min="1" max="90" value="{{ biz.booking_window_days or 30 }}">
+    </div>
     <button class="block">Save settings</button>
   </form>
 

@@ -1,6 +1,7 @@
 """Tiny SQLite data layer. One database serves all of your clients (businesses)."""
 import json
 import os
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -50,6 +51,18 @@ CREATE TABLE IF NOT EXISTS calls (
     call_sid TEXT UNIQUE, business_id TEXT, caller TEXT,
     status TEXT, accepted INTEGER DEFAULT 0, created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS service_conversations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    business_id TEXT NOT NULL, lead_id INTEGER NOT NULL, call_sid TEXT UNIQUE NOT NULL,
+    recording_sid TEXT, status TEXT NOT NULL DEFAULT 'recording', call_status TEXT NOT NULL DEFAULT 'ringing',
+    transcript TEXT, summary TEXT, error TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS work_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    business_id TEXT NOT NULL, lead_id INTEGER NOT NULL, conversation_id INTEGER,
+    title TEXT NOT NULL, description TEXT, due_date TEXT, assigned_to TEXT,
+    status TEXT NOT NULL DEFAULT 'todo', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS optouts (
     business_id TEXT, phone TEXT, created_at TEXT,
     PRIMARY KEY (business_id, phone)
@@ -78,9 +91,67 @@ CREATE TABLE IF NOT EXISTS demo_requests (
     name TEXT, business_name TEXT, phone TEXT, email TEXT, trade TEXT, message TEXT,
     created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS staff (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    business_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    phone TEXT,
+    role TEXT NOT NULL DEFAULT 'technician',
+    active INTEGER DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS appointments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    business_id TEXT NOT NULL,
+    lead_id INTEGER,
+    staff_id INTEGER,
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'scheduled',
+    customer_name TEXT,
+    customer_phone TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS appointment_blockouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    business_id TEXT NOT NULL,
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    reason TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS estimates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    business_id TEXT NOT NULL,
+    lead_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    amount REAL NOT NULL,
+    deposit_amount REAL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'draft',
+    customer_token TEXT UNIQUE,
+    stripe_checkout_id TEXT,
+    approved_at TEXT,
+    paid_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS locations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    business_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    address TEXT,
+    phone TEXT,
+    active INTEGER DEFAULT 1,
+    created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_sched_due ON scheduled(status, send_at);
 CREATE INDEX IF NOT EXISTS idx_leads_phone ON leads(business_id, customer_phone);
 CREATE INDEX IF NOT EXISTS idx_messages_lead ON messages(lead_id);
+CREATE INDEX IF NOT EXISTS idx_conversations_lead ON service_conversations(lead_id, id);
+CREATE INDEX IF NOT EXISTS idx_tasks_business_status ON work_tasks(business_id, status, due_date);
 """
 
 OPEN_STATUSES = ("collecting", "new", "quoted", "booked")
@@ -99,12 +170,29 @@ MIGRATIONS = {
         "maintenance_reminder_months": "INTEGER DEFAULT 0",
         "maintenance_service_name": "TEXT DEFAULT 'tune-up'",
         "created_at": "TEXT",
+        "public_booking_enabled": "INTEGER DEFAULT 1",
+        "booking_interval_minutes": "INTEGER DEFAULT 60",
+        "booking_window_days": "INTEGER DEFAULT 30",
+        "booking_lead_days": "INTEGER DEFAULT 0",
+        "business_hours_json": "TEXT",
+        "location_id": "INTEGER",
     },
     "leads": {
         "quote_amount": "REAL",
         "quoted_at": "TEXT",
         "appointment_at": "TEXT",
         "notes": "TEXT",
+        "lost_reason": "TEXT",
+        "source_detail": "TEXT",
+        "estimated_value": "REAL",
+        "assigned_to": "TEXT",
+        "dispatch_status": "TEXT DEFAULT 'unassigned'",
+        "sla_due_at": "TEXT",
+        "customer_confirmed": "INTEGER DEFAULT 0",
+    },
+    "calls": {
+        "lead_id": "INTEGER",
+        "recording_consent": "INTEGER DEFAULT 0",
     },
 }
 
@@ -268,7 +356,8 @@ def get_lead(lead_id, conn=None):
 
 
 LEAD_FIELDS = {"name", "issue", "address", "urgency", "preferred_time", "status", "review_requested_at",
-               "quote_amount", "quoted_at", "appointment_at", "notes"}
+               "quote_amount", "quoted_at", "appointment_at", "notes", "lost_reason", "source_detail",
+               "estimated_value", "assigned_to", "dispatch_status", "sla_due_at", "customer_confirmed"}
 
 
 def update_lead(lead_id, **fields):
@@ -338,6 +427,352 @@ def mark_call_accepted(call_sid):
 def get_call(call_sid):
     with connect() as c:
         return _row(c.execute("SELECT * FROM calls WHERE call_sid=?", (call_sid,)).fetchone())
+
+
+def set_call_recording_consent(call_sid, lead_id):
+    with connect() as c:
+        c.execute("UPDATE calls SET recording_consent=1, lead_id=? WHERE call_sid=?", (lead_id, call_sid))
+
+
+# ---------- recorded service conversations ----------
+def create_conversation(business_id, lead_id, call_sid):
+    with connect() as c:
+        c.execute(
+            "INSERT OR IGNORE INTO service_conversations "
+            "(business_id, lead_id, call_sid, status, call_status, created_at) "
+            "VALUES (?,?,?,'recording','ringing',?)",
+            (business_id, lead_id, call_sid, now_iso()),
+        )
+        return _row(c.execute("SELECT * FROM service_conversations WHERE call_sid=?", (call_sid,)).fetchone())
+
+
+def get_conversation(conversation_id, conn=None):
+    if conn is not None:
+        return _row(conn.execute("SELECT * FROM service_conversations WHERE id=?",
+                                 (conversation_id,)).fetchone())
+    with connect() as c:
+        return _row(c.execute("SELECT * FROM service_conversations WHERE id=?",
+                              (conversation_id,)).fetchone())
+
+
+def conversation_for_call(call_sid):
+    with connect() as c:
+        return _row(c.execute("SELECT * FROM service_conversations WHERE call_sid=?", (call_sid,)).fetchone())
+
+
+def finish_conversation_call(call_sid, answered):
+    with connect() as c:
+        row = c.execute("SELECT * FROM service_conversations WHERE call_sid=?", (call_sid,)).fetchone()
+        if not row:
+            return None
+        if answered:
+            c.execute(
+                "UPDATE service_conversations SET call_status='answered', "
+                "status=CASE WHEN recording_sid IS NOT NULL THEN 'queued' ELSE status END "
+                "WHERE call_sid=?",
+                (call_sid,),
+            )
+        else:
+            c.execute(
+                "UPDATE service_conversations SET call_status='missed', status='skipped' WHERE call_sid=?",
+                (call_sid,),
+            )
+        return _row(c.execute("SELECT * FROM service_conversations WHERE call_sid=?", (call_sid,)).fetchone())
+
+
+def attach_conversation_recording(call_sid, recording_sid):
+    with connect() as c:
+        row = c.execute("SELECT * FROM service_conversations WHERE call_sid=?", (call_sid,)).fetchone()
+        if not row:
+            return None
+        status = "queued" if row["call_status"] == "answered" else row["status"]
+        if row["call_status"] == "missed":
+            status = "skipped"
+        c.execute(
+            "UPDATE service_conversations SET recording_sid=?, status=? WHERE call_sid=?",
+            (recording_sid, status, call_sid),
+        )
+        return _row(c.execute("SELECT * FROM service_conversations WHERE call_sid=?", (call_sid,)).fetchone())
+
+
+def update_conversation_status(conversation_id, status, error=None):
+    with connect() as c:
+        c.execute("UPDATE service_conversations SET status=?, error=? WHERE id=?",
+                  (status, error, conversation_id))
+        return get_conversation(conversation_id, conn=c)
+
+
+def claim_conversation(conversation_id):
+    with connect() as c:
+        changed = c.execute(
+            "UPDATE service_conversations SET status='processing', error=NULL "
+            "WHERE id=? AND status='queued'",
+            (conversation_id,),
+        ).rowcount
+        return get_conversation(conversation_id, conn=c) if changed else None
+
+
+def save_conversation_transcript(conversation_id, transcript):
+    with connect() as c:
+        c.execute("UPDATE service_conversations SET transcript=? WHERE id=?",
+                  (transcript, conversation_id))
+
+
+def complete_conversation(conversation_id, summary, tasks):
+    ts = now_iso()
+    with connect() as c:
+        row = c.execute("SELECT business_id, lead_id FROM service_conversations WHERE id=?",
+                        (conversation_id,)).fetchone()
+        if not row:
+            raise ValueError("Conversation not found")
+        c.execute("DELETE FROM work_tasks WHERE conversation_id=?", (conversation_id,))
+        for task in tasks:
+            c.execute(
+                "INSERT INTO work_tasks "
+                "(business_id, lead_id, conversation_id, title, description, due_date, assigned_to, "
+                "status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,'todo',?,?)",
+                (row["business_id"], row["lead_id"], conversation_id, task["title"],
+                 task.get("description", ""), task.get("due_date"), task.get("assigned_to", ""), ts, ts),
+            )
+        c.execute(
+            "UPDATE service_conversations SET summary=?, status='completed', error=NULL WHERE id=?",
+            (summary, conversation_id),
+        )
+        return get_conversation(conversation_id, conn=c)
+
+
+def lead_conversations(lead_id):
+    with connect() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM service_conversations WHERE lead_id=? AND status!='skipped' ORDER BY id DESC",
+            (lead_id,),
+        )]
+
+
+# ---------- work tasks ----------
+def create_task(business_id, lead_id, title, description="", due_date=None, assigned_to="",
+                conversation_id=None):
+    ts = now_iso()
+    with connect() as c:
+        cur = c.execute(
+            "INSERT INTO work_tasks "
+            "(business_id, lead_id, conversation_id, title, description, due_date, assigned_to, "
+            "status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,'todo',?,?)",
+            (business_id, lead_id, conversation_id, title, description, due_date, assigned_to, ts, ts),
+        )
+        return _row(c.execute("SELECT * FROM work_tasks WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def get_task(task_id):
+    with connect() as c:
+        return _row(c.execute("SELECT * FROM work_tasks WHERE id=?", (task_id,)).fetchone())
+
+
+def update_task(task_id, **fields):
+    allowed = {"title", "description", "due_date", "assigned_to", "status"}
+    fields = {k: v for k, v in fields.items() if k in allowed}
+    if fields:
+        fields["updated_at"] = now_iso()
+        with connect() as c:
+            c.execute(f"UPDATE work_tasks SET {','.join(f'{k}=?' for k in fields)} WHERE id=?",
+                      (*fields.values(), task_id))
+    return get_task(task_id)
+
+
+def list_tasks(business_id, lead_id=None):
+    query = (
+        "SELECT t.*, l.name AS customer_name, l.customer_phone, l.issue AS customer_issue "
+        "FROM work_tasks t JOIN leads l ON l.id=t.lead_id WHERE t.business_id=?"
+    )
+    args = [business_id]
+    if lead_id is not None:
+        query += " AND t.lead_id=?"
+        args.append(lead_id)
+    query += (
+        " ORDER BY CASE t.status WHEN 'todo' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, "
+        "CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.id DESC"
+    )
+    with connect() as c:
+        return [dict(r) for r in c.execute(query, args)]
+
+
+# ---------- staff, appointments, blockouts, estimates ----------
+def list_staff(business_id, active_only=True):
+    q = "SELECT * FROM staff WHERE business_id=?"
+    args = [business_id]
+    if active_only:
+        q += " AND active=1"
+    q += " ORDER BY name"
+    with connect() as c:
+        return [dict(r) for r in c.execute(q, args)]
+
+
+def create_staff(business_id, name, phone="", role="technician"):
+    ts = now_iso()
+    with connect() as c:
+        cur = c.execute(
+            "INSERT INTO staff (business_id,name,phone,role,active,created_at) VALUES (?,?,?,?,1,?)",
+            (business_id, name, phone, role, ts),
+        )
+        return _row(c.execute("SELECT * FROM staff WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def update_staff(staff_id, **fields):
+    allowed = {"name", "phone", "role", "active"}
+    fields = {k: v for k, v in fields.items() if k in allowed}
+    if fields:
+        with connect() as c:
+            c.execute(f"UPDATE staff SET {','.join(f'{k}=?' for k in fields)} WHERE id=?",
+                      (*fields.values(), staff_id))
+    with connect() as c:
+        return _row(c.execute("SELECT * FROM staff WHERE id=?", (staff_id,)).fetchone())
+
+
+def create_appointment(business_id, lead_id, starts_at, ends_at, staff_id=None, customer_name=None,
+                      customer_phone=None, notes=""):
+    ts = now_iso()
+    with connect() as c:
+        cur = c.execute(
+            "INSERT INTO appointments "
+            "(business_id,lead_id,staff_id,starts_at,ends_at,status,customer_name,customer_phone,notes,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,'scheduled',?,?,?,?,?)",
+            (business_id, lead_id, staff_id, starts_at, ends_at, customer_name, customer_phone, notes, ts, ts),
+        )
+        return _row(c.execute("SELECT * FROM appointments WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def update_appointment(appointment_id, **fields):
+    allowed = {"lead_id", "staff_id", "starts_at", "ends_at", "status", "customer_name",
+               "customer_phone", "notes"}
+    fields = {k: v for k, v in fields.items() if k in allowed}
+    if fields:
+        fields["updated_at"] = now_iso()
+        with connect() as c:
+            c.execute(f"UPDATE appointments SET {','.join(f'{k}=?' for k in fields)} WHERE id=?",
+                      (*fields.values(), appointment_id))
+    with connect() as c:
+        return _row(c.execute("SELECT * FROM appointments WHERE id=?", (appointment_id,)).fetchone())
+
+
+def get_appointment(appointment_id):
+    with connect() as c:
+        return _row(c.execute("SELECT * FROM appointments WHERE id=?", (appointment_id,)).fetchone())
+
+
+def appointment_for_lead(lead_id):
+    with connect() as c:
+        return _row(c.execute(
+            "SELECT * FROM appointments WHERE lead_id=? AND status!='cancelled' ORDER BY id DESC LIMIT 1",
+            (lead_id,),
+        ).fetchone())
+
+
+def list_appointments(business_id, start_iso=None, end_iso=None):
+    q = "SELECT * FROM appointments WHERE business_id=?"
+    args = [business_id]
+    if start_iso:
+        q += " AND ends_at>=?"
+        args.append(start_iso)
+    if end_iso:
+        q += " AND starts_at<=?"
+        args.append(end_iso)
+    q += " ORDER BY starts_at"
+    with connect() as c:
+        return [dict(r) for r in c.execute(q, args)]
+
+
+def appointment_conflicts(business_id, starts_at, ends_at, appointment_id=None):
+    q = ("SELECT 1 FROM appointments WHERE business_id=? AND status!='cancelled' "
+         "AND starts_at<? AND ends_at>?")
+    args = [business_id, ends_at, starts_at]
+    if appointment_id:
+        q += " AND id!=?"
+        args.append(appointment_id)
+    q += " LIMIT 1"
+    with connect() as c:
+        return c.execute(q, args).fetchone() is not None
+
+
+def blockout_conflicts(business_id, starts_at, ends_at):
+    with connect() as c:
+        return c.execute(
+            "SELECT 1 FROM appointment_blockouts WHERE business_id=? "
+            "AND starts_at<? AND ends_at>? LIMIT 1",
+            (business_id, ends_at, starts_at),
+        ).fetchone() is not None
+
+
+def create_blockout(business_id, starts_at, ends_at, reason=""):
+    with connect() as c:
+        cur = c.execute(
+            "INSERT INTO appointment_blockouts (business_id,starts_at,ends_at,reason,created_at) "
+            "VALUES (?,?,?,?,?)",
+            (business_id, starts_at, ends_at, reason, now_iso()),
+        )
+        return _row(c.execute("SELECT * FROM appointment_blockouts WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def list_blockouts(business_id, start_iso=None, end_iso=None):
+    q = "SELECT * FROM appointment_blockouts WHERE business_id=?"
+    args = [business_id]
+    if start_iso:
+        q += " AND ends_at>=?"
+        args.append(start_iso)
+    if end_iso:
+        q += " AND starts_at<=?"
+        args.append(end_iso)
+    q += " ORDER BY starts_at"
+    with connect() as c:
+        return [dict(r) for r in c.execute(q, args)]
+
+
+def create_estimate(business_id, lead_id, title, amount, description="", deposit_amount=0):
+    ts = now_iso()
+    token = secrets.token_urlsafe(24)
+    with connect() as c:
+        cur = c.execute(
+            "INSERT INTO estimates "
+            "(business_id,lead_id,title,description,amount,deposit_amount,status,customer_token,"
+            "created_at,updated_at) VALUES (?,?,?,?,?,?, 'sent',?,?,?)",
+            (business_id, lead_id, title, description, amount, deposit_amount, token, ts, ts),
+        )
+        return _row(c.execute("SELECT * FROM estimates WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def get_estimate(estimate_id):
+    with connect() as c:
+        return _row(c.execute("SELECT * FROM estimates WHERE id=?", (estimate_id,)).fetchone())
+
+
+def get_estimate_by_token(token):
+    with connect() as c:
+        return _row(c.execute("SELECT * FROM estimates WHERE customer_token=?", (token,)).fetchone())
+
+
+def update_estimate(estimate_id, **fields):
+    allowed = {"title", "description", "amount", "deposit_amount", "status", "stripe_checkout_id",
+               "approved_at", "paid_at"}
+    fields = {k: v for k, v in fields.items() if k in allowed}
+    if fields:
+        fields["updated_at"] = now_iso()
+        with connect() as c:
+            c.execute(f"UPDATE estimates SET {','.join(f'{k}=?' for k in fields)} WHERE id=?",
+                      (*fields.values(), estimate_id))
+    return get_estimate(estimate_id)
+
+
+def list_estimates(business_id=None, lead_id=None):
+    q = "SELECT * FROM estimates WHERE 1=1"
+    args = []
+    if business_id:
+        q += " AND business_id=?"
+        args.append(business_id)
+    if lead_id:
+        q += " AND lead_id=?"
+        args.append(lead_id)
+    q += " ORDER BY id DESC"
+    with connect() as c:
+        return [dict(r) for r in c.execute(q, args)]
 
 
 # ---------- opt-outs ----------

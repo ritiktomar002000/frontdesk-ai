@@ -7,7 +7,9 @@
   {% set saved = request.query_params.get('saved') %}
   {% if saved %}<div class="alert ok">{{ {'quoted':'Marked quoted. Follow-up texts are scheduled.' if biz.followups_enabled else 'Marked quoted.',
      'booked':'Booked! The customer got a confirmation text.' , 'done':'Marked done. Review request sent.' if biz.google_review_url else 'Marked done.',
-     'lost':'Closed.', 'new':'Moved back to Needs you.', 'onmyway':'"On the way" text sent.', 'notes':'Notes saved.'}.get(saved, 'Saved.') }}</div>{% endif %}
+     'lost':'Closed.', 'new':'Moved back to Needs you.', 'onmyway':'"On the way" text sent.', 'notes':'Notes saved.',
+     'task':'Work task saved.', 'estimate':'Estimate sent for customer approval.', 'dispatch':'Dispatch status saved.',
+     'retry':'Conversation recap queued for retry.'}.get(saved, 'Saved.') }}</div>{% endif %}
 
   <div class="card">
     <div class="spread">
@@ -29,6 +31,66 @@
       <a class="btn green" href="tel:{{ lead.customer_phone }}">Call {{ (lead.name or '').split(' ')[0] or 'customer' }}</a>
       <a class="btn soft" href="#reply">Text</a>
     </div>
+  </div>
+
+  <div class="card">
+    <div class="spread">
+      <h3 style="margin:0">Work plan</h3>
+      <a class="small" href="/app/tasks{{ bq }}">All work &rarr;</a>
+    </div>
+    {% if tasks %}
+    {% set completed = tasks|selectattr('status', 'equalto', 'done')|list|length %}
+    <p class="small muted">{{ completed }} of {{ tasks|length }} tasks complete</p>
+    {% for task in tasks %}
+    <form method="post" action="/app/tasks/{{ task.id }}" class="card" style="padding:12px;margin:10px 0 0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Task</label><input type="text" name="title" maxlength="160" required value="{{ task.title }}">
+      <label>Details</label><textarea name="description" style="min-height:60px">{{ task.description or '' }}</textarea>
+      <div class="grid" style="grid-template-columns:1fr 1fr">
+        <div><label>Deadline</label><input type="date" name="due_date" value="{{ task.due_date or '' }}"></div>
+        <div><label>Assigned to</label><input type="text" name="assigned_to" maxlength="100" placeholder="Technician / vendor" value="{{ task.assigned_to or '' }}"></div>
+      </div>
+      <label>Progress</label>
+      <select name="status"><option value="todo" {{ 'selected' if task.status == 'todo' }}>Not started</option>
+        <option value="in_progress" {{ 'selected' if task.status == 'in_progress' }}>In progress</option>
+        <option value="done" {{ 'selected' if task.status == 'done' }}>Done</option></select>
+      <button class="soft block" style="margin-top:10px">Save task</button>
+    </form>
+    {% endfor %}
+    {% else %}<p class="muted small">No work tasks yet. Add one below or opt in to a call recording to draft tasks from the conversation.</p>{% endif %}
+    <details style="margin-top:14px">
+      <summary>Add a work task</summary>
+      <form method="post" action="/app/lead/{{ lead.id }}/tasks">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>What needs to be done?</label><input type="text" name="title" maxlength="160" required>
+        <label>Details <span class="hint">(optional)</span></label><textarea name="description"></textarea>
+        <label>Deadline <span class="hint">(optional)</span></label><input type="date" name="due_date">
+        <label>Assigned to <span class="hint">(optional)</span></label><input type="text" name="assigned_to" maxlength="100" placeholder="Technician / vendor">
+        <button class="block" style="margin-top:10px">Add task</button>
+      </form>
+    </details>
+  </div>
+
+  <div class="card">
+    <h3>Call recaps</h3>
+    {% if not recording_enabled %}
+    <p class="small muted">Opt-in call recording is available in live mode after Twilio, OPENAI_API_KEY, and ANTHROPIC_API_KEY are configured.</p>
+    {% endif %}
+    {% for conversation in conversations %}
+    <details style="border-top:1px solid var(--line);padding-top:12px;margin-top:12px" {% if loop.first %}open{% endif %}>
+      <summary>{{ conversation.created_at|local(biz) }} · {{ conversation.status|replace('_',' ')|capitalize }}</summary>
+      {% if conversation.recording_sid %}<audio controls preload="none" style="width:100%;margin-top:10px" src="/app/conversation/{{ conversation.id }}/audio"></audio>{% endif %}
+      {% if conversation.error %}<p class="alert warn small">{{ conversation.error }}</p>{% endif %}
+      {% if conversation.summary %}<p><b>Recap</b><br>{{ conversation.summary }}</p>{% endif %}
+      {% if conversation.transcript %}<details><summary>Transcript</summary><p class="small" style="white-space:pre-wrap">{{ conversation.transcript }}</p></details>{% endif %}
+      {% if conversation.status == 'failed' and conversation.recording_sid %}
+      <form method="post" action="/app/conversation/{{ conversation.id }}/retry">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="soft">Retry recap</button>
+      </form>
+      {% endif %}
+      {% if conversation.status in ('recording','queued','processing') %}<p class="small muted">Transcription and task extraction are {{ conversation.status }}.</p>{% endif %}
+    </details>
+    {% else %}<p class="small muted">No recorded calls. Recording only starts after the caller presses 1 to consent.</p>{% endfor %}
   </div>
 
   <div class="card">
@@ -64,6 +126,31 @@
       <button class="soft">Send</button>
     </form>
     {% endif %}
+    <details style="margin-bottom:10px">
+      <summary>Send a digital estimate</summary>
+      <form method="post" action="/app/lead/{{ lead.id }}/estimate">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Estimate title</label><input type="text" name="title" maxlength="160" value="{{ lead.issue or 'Service estimate' }}">
+        <label>Amount</label><input type="text" name="amount" inputmode="decimal" required placeholder="$900" value="{{ lead.quote_amount or '' }}">
+        <label>Deposit <span class="hint">(optional)</span></label><input type="text" name="deposit" inputmode="decimal" placeholder="$200">
+        <label>Details</label><textarea name="description" maxlength="2000"></textarea>
+        <button class="block" style="margin-top:8px">Send approval link</button>
+      </form>
+    </details>
+    <details style="margin-bottom:10px">
+      <summary>Dispatch and assignment</summary>
+      <form method="post" action="/app/lead/{{ lead.id }}/dispatch">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Assigned to</label><input type="text" name="assigned_to" maxlength="100" value="{{ lead.assigned_to or '' }}" placeholder="Technician name">
+        <label>Dispatch status</label>
+        <select name="dispatch_status">
+          {% for status in ('unassigned','scheduled','en_route','arrived','completed') %}
+          <option value="{{ status }}" {{ 'selected' if lead.dispatch_status == status }}>{{ status|replace('_',' ')|capitalize }}</option>
+          {% endfor %}
+        </select>
+        <button class="soft block" style="margin-top:8px">Save dispatch</button>
+      </form>
+    </details>
     <div class="actions">
       {% if lead.status not in ('done',) %}
       <form method="post" action="/app/lead/{{ lead.id }}/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="done">
