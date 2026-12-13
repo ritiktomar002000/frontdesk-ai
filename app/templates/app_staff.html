@@ -3,12 +3,26 @@
 {% block nav %}{% set active = 'staff' %}{% include "_app_nav.html" %}{% endblock %}
 {% block body %}
 <div class="narrow">
+  {% if request.query_params.get('saved') == 'invite' %}<div class="alert ok">Staff login created. Share the invitation link with that worker.</div>{% endif %}
   <div class="card">
     <h1 style="margin-top:0">Team</h1>
+    <p class="small muted">Invite workers so they can sign in, claim booked jobs, and update progress.</p>
     {% for person in staff %}
     <div class="card" style="padding:12px;margin-top:8px">
       <div class="spread"><b>{{ person.name }}</b><span class="pill">{{ person.role|replace('_',' ')|capitalize }}</span></div>
       {% if person.phone %}<div class="small muted">{{ person.phone|pretty }}</div>{% endif %}
+      {% if person.email %}<div class="small muted">{{ person.email }}</div>{% endif %}
+      {% if person.invite_token %}
+      <a class="small" href="{{ invite_base }}/invite/{{ person.invite_token }}">Open invitation link</a>
+      {% elif person.linked_user_id %}
+      <div class="small muted">Account active</div>
+      {% else %}
+      <form method="post" action="/app/staff/{{ person.id }}/invite" style="margin-top:8px">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="b" value="{{ biz.id }}">
+        <label>Invite email</label><input name="email" type="email" maxlength="120" required>
+        <button class="soft block" style="margin-top:8px">Create login invite</button>
+      </form>
+      {% endif %}
     </div>
     {% else %}<p class="muted">No team members yet.</p>{% endfor %}
   </div>
@@ -18,6 +32,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="b" value="{{ biz.id }}">
       <label>Name</label><input name="name" maxlength="100" required>
+      <label>Email</label><input name="email" type="email" maxlength="120" required autocomplete="email">
       <label>Phone <span class="hint">(optional)</span></label><input name="phone" maxlength="30" autocomplete="tel">
       <label>Role</label>
       <select name="role"><option value="technician">Technician</option><option value="dispatcher">Dispatcher</option><option value="manager">Manager</option></select>

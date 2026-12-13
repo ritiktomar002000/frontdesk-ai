@@ -298,18 +298,87 @@ def test_public_booking_estimate_dispatch_and_team(client):
     client.post(f"/estimate/{estimate['customer_token']}/approve")
     assert db.get_estimate(estimate["id"])["status"] == "approved"
 
-    token = csrf(client, f"/app/lead/{lead['id']}")
-    client.post(f"/app/lead/{lead['id']}/dispatch", data={
-        "csrf": token, "assigned_to": "Alex", "dispatch_status": "en_route",
-    })
-    assert db.get_lead(lead["id"])["dispatch_status"] == "en_route"
-    assert db.get_lead(lead["id"])["assigned_to"] == "Alex"
-
-    staff_page = client.get("/app/staff")
     token = csrf(client, "/app/staff")
     client.post("/app/staff", data={
-        "csrf": token, "name": "Alex Smith", "phone": "515-555-0188", "role": "technician",
+        "csrf": token, "name": "Alex Smith", "email": "alex@acme.test", "role": "technician",
         "b": "hawkeye-hvac",
     })
+    staff = next(s for s in db.list_staff("hawkeye-hvac") if s["email"] == "alex@acme.test")
+    token = csrf(client, f"/app/lead/{lead['id']}")
+    dispatch = client.post(f"/app/lead/{lead['id']}/dispatch", data={
+        "csrf": token, "assigned_staff_id": str(staff["id"]), "dispatch_status": "en_route",
+    }, follow_redirects=False)
+    assert dispatch.status_code == 303, dispatch.text
+    assert db.get_lead(lead["id"])["dispatch_status"] == "en_route"
+    assert db.get_lead(lead["id"])["assigned_to"] == "Alex Smith"
+
+    staff_page = client.get("/app/staff")
     assert staff_page.status_code == 200
     assert any(s["name"] == "Alex Smith" for s in db.list_staff("hawkeye-hvac"))
+
+
+def test_employee_claims_and_progresses_booked_job(client):
+    from app import db, services
+
+    lead = complete_intake(client, name="Jamie Lee", issue="Furnace repair")
+    biz = db.get_business("hawkeye-hvac")
+    services.set_lead_status(biz, lead, "booked")
+    assert db.get_lead(lead["id"])["work_status"] == "available"
+
+    login(client, *ADMIN)
+    token = csrf(client, "/app/staff")
+    client.post("/app/staff", data={
+        "csrf": token, "name": "Alex Smith", "email": "alex@acme.test",
+        "phone": "515-555-0188", "role": "technician", "b": "hawkeye-hvac",
+    }, follow_redirects=False)
+    client.post("/app/staff", data={
+        "csrf": token, "name": "Sam Jones", "email": "sam@acme.test",
+        "role": "technician", "b": "hawkeye-hvac",
+    }, follow_redirects=False)
+    alex, sam = db.list_staff("hawkeye-hvac")
+    invite = client.get(f"/invite/{alex['invite_token']}")
+    assert invite.status_code == 200
+    client.post(f"/invite/{alex['invite_token']}", data={"password": "alex-password-1", "name": "Alex"})
+    assert client.get("/app/board").status_code == 200
+    assert client.get("/app/lead/" + str(lead["id"])).status_code == 403
+    assert client.get("/app/settings").status_code == 403
+
+    board = client.get("/app/board")
+    assert "Furnace repair" in board.text and "Claim this job" in board.text
+    token = csrf(client, "/app/board")
+    result = client.post(f"/app/jobs/{lead['id']}/claim", data={"csrf": token}, follow_redirects=False)
+    assert result.status_code == 303 and result.headers["location"].startswith("/app/my-jobs")
+    claimed = db.get_lead(lead["id"])
+    assert claimed["assigned_staff_id"] == alex["id"] and claimed["work_status"] == "claimed"
+
+    # A different employee cannot claim an already claimed job or change its status.
+    other_lead = db.create_lead("hawkeye-hvac", "+15155550234", "sms")
+    other_lead = db.update_lead(other_lead["id"], name="Taylor", issue="Water heater repair", status="new")
+    services.set_lead_status(biz, other_lead, "booked")
+    client.get("/logout")
+    client.post(f"/invite/{sam['invite_token']}",
+                data={"password": "sam-password-123", "name": "Sam"})
+    client.get("/logout")
+    login(client, "sam@acme.test", "sam-password-123")
+    assert "Furnace repair" not in client.get("/app/board").text
+    token = csrf(client, "/app/board")
+    assert client.post(f"/app/jobs/{lead['id']}/claim", data={"csrf": token}).status_code == 409
+    assert client.post(f"/app/jobs/{lead['id']}/status",
+                       data={"csrf": token, "action": "start"}).status_code == 409
+
+    # The assignee advances the job through the allowed progress states.
+    client.get("/logout")
+    login(client, "alex@acme.test", "alex-password-1")
+    token = csrf(client, "/app/my-jobs")
+    assert client.post(f"/app/jobs/{lead['id']}/status",
+                       data={"csrf": token, "action": "start"}, follow_redirects=False).status_code == 303
+    assert db.get_lead(lead["id"])["work_status"] == "in_progress"
+    assert client.post(f"/app/jobs/{lead['id']}/status",
+                       data={"csrf": token, "action": "block"}, follow_redirects=False).status_code == 303
+    assert db.get_lead(lead["id"])["work_status"] == "blocked"
+    assert client.post(f"/app/jobs/{lead['id']}/status",
+                       data={"csrf": token, "action": "resume"}, follow_redirects=False).status_code == 303
+    assert client.post(f"/app/jobs/{lead['id']}/status",
+                       data={"csrf": token, "action": "complete"}, follow_redirects=False).status_code == 303
+    completed = db.get_lead(lead["id"])
+    assert completed["work_status"] == "completed" and completed["status"] == "done"

@@ -3,6 +3,7 @@ import asyncio
 import logging
 import re
 import secrets
+import sqlite3
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -14,7 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from twilio.twiml.voice_response import Gather, VoiceResponse
 
 from . import ai, auth, billing, db, provisioning, services
-from .auth import LoginRequired, check_csrf, csrf_token, require_admin, require_user
+from .auth import LoginRequired, check_csrf, csrf_token, require_admin, require_manager, require_user
 from .config import settings
 from .messaging import force_demo, send_sms
 from .phones import normalize, pretty
@@ -302,6 +303,8 @@ def login(request: Request, email: str = Form(...), password: str = Form(...), n
     dest = _safe_next(next)
     if user["role"] == "admin" and dest == "/app":
         dest = "/admin"
+    elif user["role"] == "staff" and dest == "/app":
+        dest = "/app/board"
     return RedirectResponse(dest, status_code=303)
 
 
@@ -329,11 +332,17 @@ def invite_accept(request: Request, token: str, password: str = Form(...), name:
     if len(password) < 8:
         return render(request, "invite.html", invitee=user, biz=db.get_business(user["business_id"]),
                       token=token, error="Use at least 8 characters.")
+    invitee_name = name.strip() or user.get("name")
     db.update_user(user["id"], password_hash=auth.hash_password(password), invite_token=None,
-                   name=name.strip() or user.get("name"))
+                   name=invitee_name)
+    if user["role"] == "staff":
+        staff = db.staff_for_user(user["id"], user["business_id"])
+        if staff:
+            db.update_staff(staff["id"], name=invitee_name[:100])
     request.session.clear()
     request.session["uid"] = user["id"]
-    return RedirectResponse("/app?welcome=1", status_code=303)
+    destination = "/app/board?welcome=1" if user["role"] == "staff" else "/app?welcome=1"
+    return RedirectResponse(destination, status_code=303)
 
 
 # ------------------------------------------------------------------ owner app
@@ -363,6 +372,8 @@ def _bq(user, biz):
 @app.get("/app", response_class=HTMLResponse)
 def owner_home(request: Request, tab: str = "action", b: str = "", welcome: int = 0, paid: int = 0,
                user=Depends(require_user)):
+    if user["role"] == "staff":
+        return RedirectResponse("/app/board", status_code=303)
     biz = auth.business_for_user(user, b)
     tab = tab if tab in TABS else "action"
     counts = {k: len(db.list_leads(biz["id"], statuses=v[1], limit=500)) for k, v in TABS.items()}
@@ -373,21 +384,22 @@ def owner_home(request: Request, tab: str = "action", b: str = "", welcome: int 
 
 
 @app.get("/app/lead/{lead_id}", response_class=HTMLResponse)
-def owner_lead(request: Request, lead_id: int, user=Depends(require_user)):
+def owner_lead(request: Request, lead_id: int, user=Depends(require_manager)):
     biz, lead = _owner_lead(user, lead_id)
     msgs = db.lead_messages(lead_id)
     scheduled = [s for s in db.lead_scheduled(lead_id) if s["status"] == "pending"]
     conversations = db.lead_conversations(lead_id)
     tasks = db.list_tasks(biz["id"], lead_id=lead_id)
     return render(request, "app_lead.html", biz=biz, lead=lead, messages=msgs, scheduled=scheduled,
-                  conversations=conversations, tasks=tasks, recording_enabled=settings.call_recording_enabled(),
+                  conversations=conversations, tasks=tasks, staff=db.list_staff(biz["id"]),
+                  recording_enabled=settings.call_recording_enabled(),
                   bq=_bq(user, biz))
 
 
 @app.post("/app/lead/{lead_id}/action")
 def owner_lead_action(request: Request, lead_id: int, action: str = Form(...), csrf: str = Form(""),
                       quote_amount: str = Form(""), appointment_at: str = Form(""),
-                      notify_customer: str = Form(""), user=Depends(require_user)):
+                      notify_customer: str = Form(""), user=Depends(require_manager)):
     check_csrf(request, csrf)
     biz, lead = _owner_lead(user, lead_id)
     if action not in {"new", "quoted", "booked", "done", "lost"}:
@@ -406,7 +418,7 @@ def owner_lead_action(request: Request, lead_id: int, action: str = Form(...), c
 
 @app.post("/app/lead/{lead_id}/reply")
 def owner_lead_reply(request: Request, lead_id: int, body: str = Form(...), csrf: str = Form(""),
-                     user=Depends(require_user)):
+                     user=Depends(require_manager)):
     check_csrf(request, csrf)
     biz, lead = _owner_lead(user, lead_id)
     services.owner_reply(biz, lead, body[:1000])
@@ -415,7 +427,7 @@ def owner_lead_reply(request: Request, lead_id: int, body: str = Form(...), csrf
 
 @app.post("/app/lead/{lead_id}/onmyway")
 def owner_on_my_way(request: Request, lead_id: int, minutes: str = Form(""), csrf: str = Form(""),
-                    user=Depends(require_user)):
+                    user=Depends(require_manager)):
     check_csrf(request, csrf)
     biz, lead = _owner_lead(user, lead_id)
     services.send_on_my_way(biz, lead, int(minutes) if minutes.isdigit() else None)
@@ -423,21 +435,32 @@ def owner_on_my_way(request: Request, lead_id: int, minutes: str = Form(""), csr
 
 
 @app.post("/app/lead/{lead_id}/dispatch")
-def owner_dispatch(request: Request, lead_id: int, assigned_to: str = Form(""),
+def owner_dispatch(request: Request, lead_id: int, assigned_staff_id: str = Form(""),
                    dispatch_status: str = Form("unassigned"), csrf: str = Form(""),
-                   user=Depends(require_user)):
+                   user=Depends(require_manager)):
     check_csrf(request, csrf)
-    _, lead = _owner_lead(user, lead_id)
+    biz, lead = _owner_lead(user, lead_id)
     if dispatch_status not in {"unassigned", "scheduled", "en_route", "arrived", "completed"}:
         raise HTTPException(400, "Choose a valid dispatch status.")
-    db.update_lead(lead_id, assigned_to=assigned_to.strip()[:100], dispatch_status=dispatch_status)
+    if assigned_staff_id:
+        if not assigned_staff_id.isdigit() or lead["status"] != "booked":
+            raise HTTPException(400, "Choose a valid team member for a booked job.")
+        staff = db.get_staff(int(assigned_staff_id), biz["id"])
+        if not staff or not staff.get("active"):
+            raise HTTPException(400, "That team member is not active.")
+        db.update_lead(lead_id, assigned_staff_id=staff["id"], assigned_to=staff["name"],
+                       work_status="claimed", dispatch_status=dispatch_status)
+    else:
+        db.update_lead(lead_id, assigned_staff_id=None, assigned_to="",
+                       work_status="available" if lead["status"] == "booked" else "not_posted",
+                       dispatch_status=dispatch_status)
     return RedirectResponse(f"/app/lead/{lead_id}?saved=dispatch", status_code=303)
 
 
 @app.post("/app/lead/{lead_id}/estimate")
 def owner_create_estimate(request: Request, lead_id: int, title: str = Form(""), amount: str = Form(""),
                           deposit: str = Form(""), description: str = Form(""), csrf: str = Form(""),
-                          user=Depends(require_user)):
+                          user=Depends(require_manager)):
     check_csrf(request, csrf)
     biz, lead = _owner_lead(user, lead_id)
     title = title.strip()[:160] or "Service estimate"
@@ -460,13 +483,16 @@ def owner_create_estimate(request: Request, lead_id: int, title: str = Form(""),
         f"Review and approve here: {base}/estimate/{estimate['customer_token']}",
         lead_id=lead_id,
     )
-    db.update_lead(lead_id, status="quoted", quoted_at=db.now_iso(), quote_amount=amount_value)
+    if lead["status"] == "booked":
+        db.update_lead(lead_id, quoted_at=db.now_iso(), quote_amount=amount_value)
+    else:
+        services.set_lead_status(biz, lead, "quoted", quote_amount=amount_value)
     return RedirectResponse(f"/app/lead/{lead_id}?saved=estimate", status_code=303)
 
 
 @app.post("/app/lead/{lead_id}/notes")
 def owner_lead_notes(request: Request, lead_id: int, notes: str = Form(""), csrf: str = Form(""),
-                     user=Depends(require_user)):
+                     user=Depends(require_manager)):
     check_csrf(request, csrf)
     _owner_lead(user, lead_id)
     db.update_lead(lead_id, notes=notes[:2000])
@@ -488,6 +514,8 @@ def _validated_due_date(value):
 
 @app.get("/app/tasks", response_class=HTMLResponse)
 def owner_tasks(request: Request, b: str = "", user=Depends(require_user)):
+    if user["role"] == "staff":
+        return RedirectResponse("/app/my-jobs", status_code=303)
     biz = auth.business_for_user(user, b)
     tasks = db.list_tasks(biz["id"])
     progress = {}
@@ -502,28 +530,144 @@ def owner_tasks(request: Request, b: str = "", user=Depends(require_user)):
 
 @app.get("/app/staff", response_class=HTMLResponse)
 def owner_staff(request: Request, b: str = "", user=Depends(require_user)):
+    if user["role"] == "staff":
+        raise HTTPException(403)
     biz = auth.business_for_user(user, b)
     return render(request, "app_staff.html", biz=biz, staff=db.list_staff(biz["id"], active_only=False),
-                  bq=_bq(user, biz))
+                  bq=_bq(user, biz), invite_base=settings.public_base_url or str(request.base_url).rstrip("/"))
 
 
 @app.post("/app/staff")
 def owner_staff_create(request: Request, name: str = Form(...), phone: str = Form(""),
                        role: str = Form("technician"), csrf: str = Form(""), b: str = Form(""),
-                       user=Depends(require_user)):
+                       email: str = Form(""), user=Depends(require_manager)):
     check_csrf(request, csrf)
     biz = auth.business_for_user(user, b)
     name = name.strip()
+    email = email.strip().lower()
     if not name:
         raise HTTPException(400, "Enter a staff name.")
-    db.create_staff(biz["id"], name[:100], normalize(phone) if phone.strip() else "", role[:30])
-    return RedirectResponse(f"/app/staff{_bq(user, biz)}", status_code=303)
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(400, "Enter a valid staff email address.")
+    if role not in {"technician", "dispatcher", "manager"}:
+        raise HTTPException(400, "Choose a valid team role.")
+    if db.get_user_by_email(email):
+        raise HTTPException(409, "That email already has an account.")
+    try:
+        db.create_staff_invite(
+            biz["id"], name[:100], normalize(phone) if phone.strip() else "",
+            role, email, auth.new_token(),
+        )
+    except sqlite3.IntegrityError as exc:
+        if db.get_user_by_email(email):
+            raise HTTPException(409, "That email already has an account.") from exc
+        raise
+    return RedirectResponse(f"/app/staff{_bq(user, biz)}?saved=invite", status_code=303)
+
+
+@app.post("/app/staff/{staff_id}/invite")
+def owner_staff_invite(request: Request, staff_id: int, email: str = Form(...),
+                       csrf: str = Form(""), b: str = Form(""), user=Depends(require_manager)):
+    check_csrf(request, csrf)
+    biz = auth.business_for_user(user, b)
+    email = email.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(400, "Enter a valid staff email address.")
+    if db.get_user_by_email(email):
+        raise HTTPException(409, "That email already has an account.")
+    try:
+        staff = db.invite_existing_staff(staff_id, biz["id"], email, auth.new_token())
+    except sqlite3.IntegrityError as exc:
+        if db.get_user_by_email(email):
+            raise HTTPException(409, "That email already has an account.") from exc
+        raise
+    if not staff:
+        raise HTTPException(409, "This team member already has a login or is inactive.")
+    return RedirectResponse(f"/app/staff{_bq(user, biz)}?saved=invite", status_code=303)
+
+
+def _staff_context(user):
+    if user["role"] != "staff" or not user.get("business_id"):
+        raise HTTPException(403)
+    biz = db.get_business(user["business_id"])
+    staff = db.staff_for_user(user["id"], user["business_id"])
+    if not biz or not biz.get("active", 1) or not staff:
+        raise HTTPException(403, "Your team account is inactive.")
+    return biz, staff
+
+
+@app.get("/app/board", response_class=HTMLResponse)
+def staff_job_board(request: Request, welcome: int = 0, user=Depends(require_user)):
+    biz, staff = _staff_context(user)
+    return render(request, "app_job_board.html", biz=biz, staff=staff,
+                  jobs=db.available_jobs(biz["id"]), welcome=welcome, mode="available")
+
+
+@app.get("/app/my-jobs", response_class=HTMLResponse)
+def staff_my_jobs(request: Request, user=Depends(require_user)):
+    biz, staff = _staff_context(user)
+    return render(request, "app_job_board.html", biz=biz, staff=staff,
+                  jobs=db.staff_jobs(biz["id"], staff["id"]), welcome=0, mode="mine")
+
+
+@app.post("/app/jobs/{lead_id}/claim")
+def staff_claim_job(request: Request, lead_id: int, csrf: str = Form(""),
+                    user=Depends(require_user)):
+    check_csrf(request, csrf)
+    biz, staff = _staff_context(user)
+    if not db.claim_job(biz["id"], lead_id, staff["id"]):
+        raise HTTPException(409, "That job is no longer available.")
+    return RedirectResponse("/app/my-jobs?saved=claimed", status_code=303)
+
+
+@app.post("/app/jobs/{lead_id}/status")
+def staff_job_status(request: Request, lead_id: int, action: str = Form(...),
+                     csrf: str = Form(""), user=Depends(require_user)):
+    check_csrf(request, csrf)
+    biz, staff = _staff_context(user)
+    transitions = {
+        "start": (("claimed",), "in_progress"),
+        "block": (("in_progress",), "blocked"),
+        "resume": (("blocked",), "in_progress"),
+        "complete": (("in_progress",), "completed"),
+    }
+    if action not in transitions:
+        raise HTTPException(400, "Choose a valid job action.")
+    previous, next_status = transitions[action]
+    if not db.transition_job(biz["id"], lead_id, staff["id"], previous, next_status):
+        raise HTTPException(409, "This job status has changed. Refresh and try again.")
+    if action == "complete":
+        lead = db.get_lead(lead_id)
+        services.set_lead_status(biz, lead, "done")
+    return RedirectResponse("/app/my-jobs?saved=" + action, status_code=303)
+
+
+@app.post("/app/lead/{lead_id}/board")
+def owner_job_board_action(request: Request, lead_id: int, action: str = Form(...),
+                           csrf: str = Form(""), user=Depends(require_manager)):
+    check_csrf(request, csrf)
+    _, lead = _owner_lead(user, lead_id)
+    if lead["status"] != "booked":
+        raise HTTPException(400, "Only booked jobs can be posted to the team board.")
+    if action == "post":
+        if lead.get("assigned_staff_id"):
+            raise HTTPException(409, "This job already belongs to a team member.")
+        if lead.get("work_status") not in {"not_posted", "available"}:
+            raise HTTPException(409, "This job cannot be posted in its current state.")
+        db.update_lead(lead_id, work_status="available")
+    elif action == "remove":
+        if lead.get("work_status") != "available":
+            raise HTTPException(409, "Only unclaimed jobs can be removed from the board.")
+        db.update_lead(lead_id, work_status="not_posted")
+    else:
+        raise HTTPException(400, "Choose a valid board action.")
+    return RedirectResponse(f"/app/lead/{lead_id}?saved=board", status_code=303)
 
 
 @app.post("/app/lead/{lead_id}/tasks")
 def owner_task_create(request: Request, lead_id: int, title: str = Form(...), description: str = Form(""),
                       due_date: str = Form(""), assigned_to: str = Form(""), csrf: str = Form(""),
-                      user=Depends(require_user)):
+                      user=Depends(require_manager)):
     check_csrf(request, csrf)
     biz, _ = _owner_lead(user, lead_id)
     title = title.strip()
@@ -549,7 +693,7 @@ def _owner_task(user, task_id):
 @app.post("/app/tasks/{task_id}")
 def owner_task_update(request: Request, task_id: int, title: str = Form(...), description: str = Form(""),
                       due_date: str = Form(""), assigned_to: str = Form(""), status: str = Form("todo"),
-                      csrf: str = Form(""), user=Depends(require_user)):
+                      csrf: str = Form(""), user=Depends(require_manager)):
     check_csrf(request, csrf)
     task = _owner_task(user, task_id)
     title = title.strip()
@@ -574,7 +718,7 @@ def _owner_conversation(user, conversation_id):
 
 
 @app.get("/app/conversation/{conversation_id}/audio")
-def owner_conversation_audio(conversation_id: int, user=Depends(require_user)):
+def owner_conversation_audio(conversation_id: int, user=Depends(require_manager)):
     conversation, _ = _owner_conversation(user, conversation_id)
     if not conversation.get("recording_sid"):
         raise HTTPException(404, "Recording is not available.")
@@ -589,7 +733,7 @@ def owner_conversation_audio(conversation_id: int, user=Depends(require_user)):
 
 @app.post("/app/conversation/{conversation_id}/retry")
 def owner_conversation_retry(request: Request, conversation_id: int, background_tasks: BackgroundTasks,
-                             csrf: str = Form(""), user=Depends(require_user)):
+                             csrf: str = Form(""), user=Depends(require_manager)):
     check_csrf(request, csrf)
     conversation, _ = _owner_conversation(user, conversation_id)
     if conversation["status"] != "failed" or not conversation.get("recording_sid"):
@@ -610,7 +754,7 @@ SETTINGS_FIELDS = {
 
 
 @app.get("/app/settings", response_class=HTMLResponse)
-def owner_settings(request: Request, b: str = "", saved: int = 0, user=Depends(require_user)):
+def owner_settings(request: Request, b: str = "", saved: int = 0, user=Depends(require_manager)):
     biz = auth.business_for_user(user, b)
     faq = services.faq_lines(biz)
     return render(request, "app_settings.html", biz=biz, faq="\n".join(faq), saved=saved, bq=_bq(user, biz),
@@ -618,7 +762,7 @@ def owner_settings(request: Request, b: str = "", saved: int = 0, user=Depends(r
 
 
 @app.post("/app/settings")
-async def owner_settings_save(request: Request, user=Depends(require_user)):
+async def owner_settings_save(request: Request, user=Depends(require_manager)):
     form = dict(await request.form())
     check_csrf(request, form.get("csrf", ""))
     biz = auth.business_for_user(user, form.get("b", ""))
@@ -653,7 +797,7 @@ async def owner_settings_save(request: Request, user=Depends(require_user)):
 
 
 @app.get("/app/report", response_class=HTMLResponse)
-def owner_report(request: Request, b: str = "", days: int = 30, user=Depends(require_user)):
+def owner_report(request: Request, b: str = "", days: int = 30, user=Depends(require_manager)):
     biz = auth.business_for_user(user, b)
     days = days if days in (7, 30, 90) else 30
     report = services.monthly_report(biz, days=days)
@@ -662,7 +806,7 @@ def owner_report(request: Request, b: str = "", days: int = 30, user=Depends(req
 
 
 @app.get("/app/billing")
-def owner_billing(request: Request, b: str = "", user=Depends(require_user)):
+def owner_billing(request: Request, b: str = "", user=Depends(require_manager)):
     biz = auth.business_for_user(user, b)
     if not billing.enabled():
         raise HTTPException(404)

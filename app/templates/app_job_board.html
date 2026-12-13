@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Available jobs' if mode == 'available' else 'My jobs' }} · {{ biz.name }}{% endblock %}
+{% block nav %}{% set active = 'available' if mode == 'available' else 'mine' %}{% include "_app_nav.html" %}{% endblock %}
+{% block body %}
+<div class="narrow">
+  {% set saved = request.query_params.get('saved') %}
+  {% if welcome %}<div class="alert ok">Welcome to the team, {{ staff.name }}. You can claim available jobs below.</div>{% endif %}
+  {% if saved %}<div class="alert ok">{{ {'claimed':'Job claimed and added to My jobs.', 'start':'Job started.',
+    'block':'Job marked blocked.', 'resume':'Job resumed.', 'complete':'Job completed.'}.get(saved, 'Saved.') }}</div>{% endif %}
+  <div class="spread" style="margin-bottom:14px">
+    <div><h1 style="margin:0">{{ 'Available jobs' if mode == 'available' else 'My jobs' }}</h1>
+      <div class="small muted">{{ biz.name }} · {{ staff.name }}</div></div>
+    <a class="btn soft" href="{{ '/app/my-jobs' if mode == 'available' else '/app/board' }}">
+      {{ 'My jobs' if mode == 'available' else 'Browse jobs' }}
+    </a>
+  </div>
+  {% for job in jobs %}
+  <article class="card">
+    <div class="spread">
+      <h2 style="margin:0">{{ job.name or (job.customer_phone|pretty) }}</h2>
+      {% if mode == 'available' %}
+      <span class="pill">Available</span>
+      {% else %}
+      <span class="pill s-{{ 'booked' if job.work_status == 'in_progress' else 'new' }}">{{ job.work_status|replace('_',' ')|capitalize }}</span>
+      {% endif %}
+    </div>
+    {% if job.urgency in ('urgent','emergency') %}<p><span class="pill u-{{ job.urgency }}">{{ job.urgency }}</span></p>{% endif %}
+    <p style="margin-bottom:6px">{{ job.issue or 'Service job' }}</p>
+    {% if job.address %}<p class="small muted" style="margin:4px 0">{{ job.address }}</p>{% endif %}
+    {% if job.appointment_starts_at or job.appointment_at %}
+    <p class="small muted" style="margin:4px 0">Scheduled {{ (job.appointment_starts_at or job.appointment_at)|local(biz) }}</p>
+    {% endif %}
+    {% if mode == 'available' %}
+    <form method="post" action="/app/jobs/{{ job.id }}/claim" style="margin-top:12px">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="block">Claim this job</button>
+    </form>
+    {% else %}
+    {% if job.customer_phone %}<p class="small"><a href="tel:{{ job.customer_phone }}">Call {{ job.customer_phone|pretty }}</a></p>{% endif %}
+    <div class="actions">
+      {% if job.work_status == 'claimed' %}
+      {% set action = 'start' %}<form method="post" action="/app/jobs/{{ job.id }}/status">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="{{ action }}">
+        <button class="block">Start job</button></form>
+      {% elif job.work_status == 'in_progress' %}
+      <form method="post" action="/app/jobs/{{ job.id }}/status">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="block">
+        <button class="soft block">Mark blocked</button></form>
+      <form method="post" action="/app/jobs/{{ job.id }}/status">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="complete">
+        <button class="green block">Complete job</button></form>
+      {% elif job.work_status == 'blocked' %}
+      <form method="post" action="/app/jobs/{{ job.id }}/status">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="resume">
+        <button class="block">Resume job</button></form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </article>
+  {% else %}
+  <div class="card center muted" style="padding:36px 18px">
+    {% if mode == 'available' %}No jobs are available right now. Check back later.{% else %}You haven't claimed any jobs yet. Browse the available jobs board to get started.{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -62,6 +62,13 @@ def require_admin(request: Request):
     return user
 
 
+def require_manager(request: Request):
+    user = require_user(request)
+    if user["role"] not in {"admin", "owner"}:
+        raise HTTPException(status_code=403)
+    return user
+
+
 def business_for_user(user, business_id=None):
     """Owners only ever see their own business; the admin can open any."""
     if user["role"] == "admin":
