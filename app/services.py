@@ -296,6 +296,14 @@ def handle_owner_command(business, body):
 def set_lead_status(business, lead, status, quote_amount=None, appointment_at=None, notify_customer=True):
     """Change a request's status and start/stop the automations that go with it."""
     fields = {"status": status}
+    if status == "booked" and not lead.get("assigned_staff_id") and lead.get("work_status") not in {
+        "claimed", "in_progress", "blocked", "completed",
+    }:
+        fields["work_status"] = "available"
+    elif status == "done":
+        fields["work_status"] = "completed"
+    elif status == "lost":
+        fields["work_status"] = "cancelled"
     if status == "quoted":
         fields["quoted_at"] = db.now_iso()
         if quote_amount is not None:

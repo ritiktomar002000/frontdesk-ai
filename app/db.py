@@ -189,7 +189,10 @@ MIGRATIONS = {
         "dispatch_status": "TEXT DEFAULT 'unassigned'",
         "sla_due_at": "TEXT",
         "customer_confirmed": "INTEGER DEFAULT 0",
+        "assigned_staff_id": "INTEGER",
+        "work_status": "TEXT DEFAULT 'not_posted'",
     },
+    "staff": {"user_id": "INTEGER"},
     "calls": {
         "lead_id": "INTEGER",
         "recording_consent": "INTEGER DEFAULT 0",
@@ -357,7 +360,8 @@ def get_lead(lead_id, conn=None):
 
 LEAD_FIELDS = {"name", "issue", "address", "urgency", "preferred_time", "status", "review_requested_at",
                "quote_amount", "quoted_at", "appointment_at", "notes", "lost_reason", "source_detail",
-               "estimated_value", "assigned_to", "dispatch_status", "sla_due_at", "customer_confirmed"}
+               "estimated_value", "assigned_to", "dispatch_status", "sla_due_at", "customer_confirmed",
+               "assigned_staff_id", "work_status"}
 
 
 def update_lead(lead_id, **fields):
@@ -598,23 +602,147 @@ def list_tasks(business_id, lead_id=None):
 
 # ---------- staff, appointments, blockouts, estimates ----------
 def list_staff(business_id, active_only=True):
-    q = "SELECT * FROM staff WHERE business_id=?"
+    q = ("SELECT s.*,u.email,u.invite_token,u.id AS linked_user_id "
+         "FROM staff s LEFT JOIN users u ON u.id=s.user_id WHERE s.business_id=?")
     args = [business_id]
     if active_only:
         q += " AND active=1"
-    q += " ORDER BY name"
+    q += " ORDER BY s.name"
     with connect() as c:
         return [dict(r) for r in c.execute(q, args)]
 
 
-def create_staff(business_id, name, phone="", role="technician"):
+def create_staff(business_id, name, phone="", role="technician", user_id=None):
     ts = now_iso()
     with connect() as c:
         cur = c.execute(
-            "INSERT INTO staff (business_id,name,phone,role,active,created_at) VALUES (?,?,?,?,1,?)",
-            (business_id, name, phone, role, ts),
+            "INSERT INTO staff (business_id,name,phone,role,user_id,active,created_at) "
+            "VALUES (?,?,?,?,?,1,?)",
+            (business_id, name, phone, role, user_id, ts),
         )
-        return _row(c.execute("SELECT * FROM staff WHERE id=?", (cur.lastrowid,)).fetchone())
+        return _row(c.execute(
+            "SELECT s.*,u.email,u.invite_token,u.id AS linked_user_id "
+            "FROM staff s LEFT JOIN users u ON u.id=s.user_id WHERE s.id=?",
+            (cur.lastrowid,),
+        ).fetchone())
+
+
+def create_staff_invite(business_id, name, phone, staff_role, email, invite_token):
+    ts = now_iso()
+    with connect() as c:
+        user_cur = c.execute(
+            "INSERT INTO users (email,name,password_hash,role,business_id,invite_token,created_at) "
+            "VALUES (?,?,NULL,'staff',?,?,?)",
+            (email, name, business_id, invite_token, ts),
+        )
+        staff_cur = c.execute(
+            "INSERT INTO staff (business_id,name,phone,role,user_id,active,created_at) "
+            "VALUES (?,?,?,?,?,1,?)",
+            (business_id, name, phone, staff_role, user_cur.lastrowid, ts),
+        )
+        staff = _row(c.execute(
+            "SELECT s.*,u.email,u.invite_token,u.id AS linked_user_id "
+            "FROM staff s JOIN users u ON u.id=s.user_id WHERE s.id=?",
+            (staff_cur.lastrowid,),
+        ).fetchone())
+    return staff
+
+
+def invite_existing_staff(staff_id, business_id, email, invite_token):
+    ts = now_iso()
+    with connect() as c:
+        staff = c.execute(
+            "SELECT id,name FROM staff WHERE id=? AND business_id=? AND active=1 AND user_id IS NULL",
+            (staff_id, business_id),
+        ).fetchone()
+        if not staff:
+            return None
+        user_cur = c.execute(
+            "INSERT INTO users (email,name,password_hash,role,business_id,invite_token,created_at) "
+            "VALUES (?,?,NULL,'staff',?,?,?)",
+            (email, staff["name"], business_id, invite_token, ts),
+        )
+        updated = c.execute(
+            "UPDATE staff SET user_id=? WHERE id=? AND business_id=? AND user_id IS NULL",
+            (user_cur.lastrowid, staff_id, business_id),
+        ).rowcount
+        if not updated:
+            c.execute("DELETE FROM users WHERE id=?", (user_cur.lastrowid,))
+            return None
+        return _row(c.execute(
+            "SELECT s.*,u.email,u.invite_token,u.id AS linked_user_id "
+            "FROM staff s JOIN users u ON u.id=s.user_id WHERE s.id=?",
+            (staff_id,),
+        ).fetchone())
+
+
+def staff_for_user(user_id, business_id=None):
+    q = "SELECT * FROM staff WHERE user_id=? AND active=1"
+    args = [user_id]
+    if business_id:
+        q += " AND business_id=?"
+        args.append(business_id)
+    with connect() as c:
+        return _row(c.execute(q, args).fetchone())
+
+
+def get_staff(staff_id, business_id=None):
+    q = "SELECT * FROM staff WHERE id=?"
+    args = [staff_id]
+    if business_id:
+        q += " AND business_id=?"
+        args.append(business_id)
+    with connect() as c:
+        return _row(c.execute(q, args).fetchone())
+
+
+def available_jobs(business_id):
+    with connect() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT l.*,a.starts_at AS appointment_starts_at "
+            "FROM leads l LEFT JOIN appointments a ON a.lead_id=l.id AND a.status='scheduled' "
+            "WHERE l.business_id=? AND l.status='booked' AND l.work_status='available' "
+            "AND l.assigned_staff_id IS NULL ORDER BY COALESCE(a.starts_at,l.appointment_at),l.id",
+            (business_id,),
+        )]
+
+
+def staff_jobs(business_id, staff_id):
+    with connect() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT l.*,a.starts_at AS appointment_starts_at "
+            "FROM leads l LEFT JOIN appointments a ON a.lead_id=l.id AND a.status='scheduled' "
+            "WHERE l.business_id=? AND l.assigned_staff_id=? "
+            "ORDER BY CASE l.work_status WHEN 'claimed' THEN 0 WHEN 'in_progress' THEN 1 "
+            "WHEN 'blocked' THEN 2 ELSE 3 END,COALESCE(a.starts_at,l.appointment_at),l.id",
+            (business_id, staff_id),
+        )]
+
+
+def claim_job(business_id, lead_id, staff_id):
+    with connect() as c:
+        result = c.execute(
+            "UPDATE leads SET assigned_staff_id=?,assigned_to=(SELECT name FROM staff "
+            "WHERE id=? AND business_id=?),work_status='claimed',updated_at=? "
+            "WHERE id=? AND business_id=? AND status='booked' AND work_status='available' "
+            "AND assigned_staff_id IS NULL AND EXISTS "
+            "(SELECT 1 FROM staff WHERE id=? AND business_id=? AND active=1)",
+            (staff_id, staff_id, business_id, now_iso(), lead_id, business_id, staff_id, business_id),
+        )
+        return result.rowcount == 1
+
+
+def transition_job(business_id, lead_id, staff_id, from_statuses, to_status):
+    if not from_statuses:
+        return False
+    placeholders = ",".join("?" for _ in from_statuses)
+    with connect() as c:
+        result = c.execute(
+            f"UPDATE leads SET work_status=?,updated_at=? WHERE id=? AND business_id=? "
+            f"AND assigned_staff_id=? AND work_status IN ({placeholders})",
+            (to_status, now_iso(), lead_id, business_id, staff_id, *from_statuses),
+        )
+        return result.rowcount == 1
 
 
 def update_staff(staff_id, **fields):

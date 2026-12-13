@@ -9,6 +9,7 @@
      'booked':'Booked! The customer got a confirmation text.' , 'done':'Marked done. Review request sent.' if biz.google_review_url else 'Marked done.',
      'lost':'Closed.', 'new':'Moved back to Needs you.', 'onmyway':'"On the way" text sent.', 'notes':'Notes saved.',
      'task':'Work task saved.', 'estimate':'Estimate sent for customer approval.', 'dispatch':'Dispatch status saved.',
+     'board':'Team job board updated.',
      'retry':'Conversation recap queued for retry.'}.get(saved, 'Saved.') }}</div>{% endif %}
 
   <div class="card">
@@ -25,6 +26,8 @@
       <div><span class="muted">Wants:</span> {{ lead.preferred_time or '-' }}</div>
       {% if lead.quote_amount %}<div><span class="muted">Quote:</span> {{ lead.quote_amount|money }}</div>{% endif %}
       {% if lead.appointment_at %}<div><span class="muted">Appointment:</span> <b>{{ lead.appointment_at|local(biz) }}</b></div>{% endif %}
+      {% if lead.assigned_to %}<div><span class="muted">Assigned to:</span> {{ lead.assigned_to }}</div>{% endif %}
+      {% if lead.status == 'booked' %}<div><span class="muted">Team board:</span> {{ lead.work_status|replace('_',' ')|capitalize }}</div>{% endif %}
       <div class="small muted">From a {{ (lead.source or '').replace('_',' ') }} · {{ lead.created_at|local(biz) }}</div>
     </div>
     <div class="actions" style="margin-top:14px">
@@ -32,6 +35,26 @@
       <a class="btn soft" href="#reply">Text</a>
     </div>
   </div>
+
+  {% if lead.status == 'booked' %}
+  <div class="card">
+    <h3>Team job board</h3>
+    <p class="small muted">Booked jobs are offered to your team. A worker can claim each job once, then update its progress.</p>
+    {% if lead.work_status == 'available' %}
+    <form method="post" action="/app/lead/{{ lead.id }}/board">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove">
+      <button class="ghost block">Remove from available jobs</button>
+    </form>
+    {% elif lead.work_status == 'not_posted' and not lead.assigned_staff_id %}
+    <form method="post" action="/app/lead/{{ lead.id }}/board">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="post">
+      <button class="soft block">Post job to team board</button>
+    </form>
+    {% else %}
+    <p class="small">This job has been claimed or is already in progress. Status: <b>{{ lead.work_status|replace('_',' ')|capitalize }}</b></p>
+    {% endif %}
+  </div>
+  {% endif %}
 
   <div class="card">
     <div class="spread">
@@ -141,7 +164,13 @@
       <summary>Dispatch and assignment</summary>
       <form method="post" action="/app/lead/{{ lead.id }}/dispatch">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>Assigned to</label><input type="text" name="assigned_to" maxlength="100" value="{{ lead.assigned_to or '' }}" placeholder="Technician name">
+        <label>Assign team member</label>
+        <select name="assigned_staff_id">
+          <option value="">Unassigned{% if lead.status == 'booked' %} - available for team to claim{% endif %}</option>
+          {% for person in staff %}
+          <option value="{{ person.id }}" {{ 'selected' if lead.assigned_staff_id == person.id }}>{{ person.name }} ({{ person.role }})</option>
+          {% endfor %}
+        </select>
         <label>Dispatch status</label>
         <select name="dispatch_status">
           {% for status in ('unassigned','scheduled','en_route','arrived','completed') %}
