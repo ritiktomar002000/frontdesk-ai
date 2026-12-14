@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import ai, db
+from . import ai, db, playbooks
 from .messaging import force_demo, notify_owner, send_sms
 from .config import settings
 from .phones import pretty
@@ -34,21 +34,24 @@ def lead_label(lead):
 
 def lead_summary_for_owner(lead):
     tag = {"emergency": "EMERGENCY ", "urgent": "URGENT "}.get(lead.get("urgency") or "", "")
-    return (
+    summary = (
         f"{tag}New request #{lead['id']}\n"
         f"Name: {lead.get('name') or '-'}\n"
         f"Phone: {pretty(lead['customer_phone'])}\n"
         f"Issue: {lead.get('issue') or '-'}\n"
         f"Address: {lead.get('address') or '-'}\n"
         f"Wants: {lead.get('preferred_time') or '-'}\n"
-        f"Reply BOOKED {lead['id']} or DONE {lead['id']} when finished."
     )
+    extras = playbooks.custom_answers(lead)
+    if extras:
+        summary += "".join(f"{key.replace('_', ' ').title()}: {value}\n" for key, value in extras.items())
+    return summary + f"Reply BOOKED {lead['id']} or DONE {lead['id']} when finished."
 
 
 # ------------------------------------------------------------------ calls
 def text_back_message(business):
     return (
-        f"Hi, this is {business['name']}. Sorry we missed your call, we're probably out on a job. "
+        f"Hi, this is {business['name']}. Sorry we missed your call; we couldn't take it right now. "
         f"What can we help you with? You can text us right here. (Reply STOP to opt out)"
     )
 

@@ -1,5 +1,6 @@
 """FrontDesk AI: missed-call text-back + AI text receptionist for small service businesses."""
 import asyncio
+import json
 import logging
 import re
 import secrets
@@ -14,7 +15,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from twilio.twiml.voice_response import Gather, VoiceResponse
 
-from . import ai, auth, billing, db, provisioning, services
+from . import ai, auth, billing, db, playbooks, provisioning, services
 from .auth import LoginRequired, check_csrf, csrf_token, require_admin, require_manager, require_user
 from .config import settings
 from .messaging import force_demo, send_sms
@@ -390,7 +391,11 @@ def owner_lead(request: Request, lead_id: int, user=Depends(require_manager)):
     scheduled = [s for s in db.lead_scheduled(lead_id) if s["status"] == "pending"]
     conversations = db.lead_conversations(lead_id)
     tasks = db.list_tasks(biz["id"], lead_id=lead_id)
-    return render(request, "app_lead.html", biz=biz, lead=lead, messages=msgs, scheduled=scheduled,
+    extra_answers = playbooks.custom_answers(lead)
+    work_status_labels = playbooks.get_playbook(biz)["status_labels"]
+    return render(request, "app_lead.html", biz=biz, lead=lead, extra_answers=extra_answers,
+                  work_status_labels=work_status_labels,
+                  messages=msgs, scheduled=scheduled,
                   conversations=conversations, tasks=tasks, staff=db.list_staff(biz["id"]),
                   recording_enabled=settings.call_recording_enabled(),
                   bq=_bq(user, biz))
@@ -599,15 +604,19 @@ def _staff_context(user):
 @app.get("/app/board", response_class=HTMLResponse)
 def staff_job_board(request: Request, welcome: int = 0, user=Depends(require_user)):
     biz, staff = _staff_context(user)
+    status_labels = playbooks.get_playbook(biz)["status_labels"]
     return render(request, "app_job_board.html", biz=biz, staff=staff,
-                  jobs=db.available_jobs(biz["id"]), welcome=welcome, mode="available")
+                  jobs=db.available_jobs(biz["id"]), welcome=welcome, mode="available",
+                  status_labels=status_labels)
 
 
 @app.get("/app/my-jobs", response_class=HTMLResponse)
 def staff_my_jobs(request: Request, user=Depends(require_user)):
     biz, staff = _staff_context(user)
+    status_labels = playbooks.get_playbook(biz)["status_labels"]
     return render(request, "app_job_board.html", biz=biz, staff=staff,
-                  jobs=db.staff_jobs(biz["id"], staff["id"]), welcome=0, mode="mine")
+                  jobs=db.staff_jobs(biz["id"], staff["id"]), welcome=0, mode="mine",
+                  status_labels=status_labels)
 
 
 @app.post("/app/jobs/{lead_id}/claim")
@@ -757,7 +766,11 @@ SETTINGS_FIELDS = {
 def owner_settings(request: Request, b: str = "", saved: int = 0, user=Depends(require_manager)):
     biz = auth.business_for_user(user, b)
     faq = services.faq_lines(biz)
+    profile, intake_text, workflow_text, status_text = playbooks.editor_values(biz)
     return render(request, "app_settings.html", biz=biz, faq="\n".join(faq), saved=saved, bq=_bq(user, biz),
+                  playbook=profile, intake_text=intake_text, workflow_text=workflow_text,
+                  status_text=status_text,
+                  playbook_options=playbooks.template_options(),
                   billing_on=billing.enabled())
 
 
@@ -775,12 +788,25 @@ async def owner_settings_save(request: Request, user=Depends(require_manager)):
             updates[f] = int(form[f])
     for f in SETTINGS_FIELDS["bool"]:
         updates[f] = 1 if form.get(f) else 0
+    business_type = form.get("business_type", biz.get("business_type") or "custom")
+    try:
+        profile = playbooks.build_playbook(
+            business_type,
+            form.get("intake_questions", ""),
+            form.get("workflow_steps", ""),
+            form.get("routing_rules", ""),
+            form.get("status_labels", ""),
+            form.get("original_business_type", ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    updates["business_type"] = profile["type"]
+    updates["playbook_json"] = json.dumps(profile)
     if form.get("owner_phone"):
         updates["owner_phone"] = normalize(form["owner_phone"])
     if form.get("forward_mode") in ("ring_owner", "missed_only"):
         updates["forward_mode"] = form["forward_mode"]
     lines = [l.strip(" -•\t") for l in str(form.get("faq", "")).splitlines() if l.strip()]
-    import json
     updates["faq"] = json.dumps(lines[:30])
     if not updates.get("name"):
         updates.pop("name", None)
@@ -833,7 +859,7 @@ def admin_home(request: Request, user=Depends(require_admin)):
 @app.get("/admin/clients/new", response_class=HTMLResponse)
 def admin_new_client(request: Request, error: str = "", user=Depends(require_admin)):
     return render(request, "admin_new.html", plans=settings.site().get("plans", []), error=error,
-                  can_buy=provisioning.can_buy_numbers())
+                  can_buy=provisioning.can_buy_numbers(), playbook_options=playbooks.template_options())
 
 
 def _slug(text):
@@ -850,8 +876,12 @@ def admin_create_client(request: Request, csrf: str = Form(""), name: str = Form
                         service_area: str = Form(""), hours: str = Form(""), google_review_url: str = Form(""),
                         number_choice: str = Form("buy"), area_code: str = Form("515"),
                         existing_number: str = Form(""), forward_mode: str = Form("missed_only"),
-                        plan: str = Form(""), user=Depends(require_admin)):
+                        business_type: str = Form(""), plan: str = Form(""), user=Depends(require_admin)):
     check_csrf(request, csrf)
+    if not business_type:
+        business_type = playbooks.infer_type(trade)
+    if business_type not in {item["id"] for item in playbooks.template_options()}:
+        raise HTTPException(400, "Choose a supported business template.")
     if db.get_user_by_email(owner_email):
         return RedirectResponse("/admin/clients/new?error=That+owner+email+already+has+an+account", status_code=303)
     try:
@@ -872,6 +902,8 @@ def admin_create_client(request: Request, csrf: str = Form(""), name: str = Form
         "service_area": service_area.strip(), "hours": hours.strip(), "google_review_url": google_review_url.strip(),
         "forward_mode": forward_mode if forward_mode in ("ring_owner", "missed_only") else "missed_only",
         "plan": plan or None, "faq": "[]",
+        "business_type": business_type,
+        "playbook_json": json.dumps(playbooks.default_playbook(business_type)),
         "maintenance_reminder_months": 12 if "hvac" in trade.lower() or "heat" in trade.lower() else 0,
     })
     db.create_user(owner_email, "owner", business_id=biz_id, name=owner_name.strip(), invite_token=auth.new_token())

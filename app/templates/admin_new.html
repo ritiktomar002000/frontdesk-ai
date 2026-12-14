@@ -11,6 +11,12 @@
     <div class="card">
       <h2>Business</h2>
       <label>Business name</label><input type="text" name="name" required placeholder="True Comfort Heating & Cooling">
+      <label>Business type</label>
+      <select name="business_type" required>
+        {% for option in playbook_options %}
+        <option value="{{ option.id }}" {{ 'selected' if option.id == 'home_services' }}>{{ option.label }}</option>
+        {% endfor %}
+      </select>
       <label>Trade</label><input type="text" name="trade" placeholder="HVAC, plumbing, pest control...">
       <label>Service area</label><input type="text" name="service_area" placeholder="Des Moines metro">
       <label>Hours</label><input type="text" name="hours" placeholder="Mon-Fri 7-6, emergencies 24/7">

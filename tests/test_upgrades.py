@@ -217,6 +217,93 @@ def test_stripe_checkout_and_webhook(client, monkeypatch):
     config.settings.demo_mode = True
 
 
+def test_industry_playbooks_collect_their_own_required_details(client):
+    from app import ai, playbooks
+
+    profile = playbooks.default_playbook("restaurant")
+    assert "address" not in profile["required_fields"]
+    assert "party_size" in profile["required_fields"]
+
+    business = {
+        "name": "Northside Cafe",
+        "trade": "Restaurant",
+        "business_type": "restaurant",
+    }
+    lead = {"name": "", "issue": "", "address": "", "preferred_time": "", "intake_data": "{}"}
+    replies = []
+    for incoming in ("Reservation", "Taylor Reed", "Friday at 7", "4"):
+        result = ai.scripted_turn(business, lead, incoming)
+        replies.append(result["reply"])
+        lead.update(result["fields"])
+
+    assert result["complete"] is True
+    assert lead["name"] == "Taylor Reed"
+    assert lead["issue"] == "Reservation"
+    assert json.loads(lead["intake_data"])["party_size"] == "4"
+    assert "How many guests" in replies[-2]
+    assert "POS or ordering systems" in ai.system_prompt(business, lead)
+
+
+def test_custom_industry_answers_are_saved_on_the_customer_request(client):
+    from app import db, playbooks
+
+    profile = playbooks.default_playbook("restaurant")
+    db.update_business(
+        "hawkeye-hvac",
+        business_type="restaurant",
+        trade="Restaurant",
+        playbook_json=json.dumps(profile),
+    )
+    for message in ("Reservation", "Taylor Reed", "Friday at 7", "4"):
+        sms(client, message)
+
+    lead = db.latest_lead("hawkeye-hvac", CUSTOMER)
+    assert lead["status"] == "new"
+    assert not lead["address"]
+    assert json.loads(lead["intake_data"])["party_size"] == "4"
+    login(client, *ADMIN)
+    detail = client.get(f"/app/lead/{lead['id']}").text
+    assert "Party Size:</span> 4" in detail
+    assert "Party Size: 4" in texts_to(OWNER)[-1]
+
+
+def test_owner_can_customize_business_playbook(client):
+    from app import db, playbooks
+
+    login(client, *ADMIN)
+    token = csrf(client, "/app/settings?b=hawkeye-hvac")
+    restaurant = playbooks.default_playbook("restaurant")
+    intake = "\n".join(f"{field['key']}|{field['question']}" for field in restaurant["intake_questions"])
+    workflow = "Identify the reservation request.\nSend it to the host for confirmation."
+    labels = "\n".join(f"{key}|{value}" for key, value in restaurant["status_labels"].items())
+    response = client.post("/app/settings", data={
+        "csrf": token,
+        "b": "hawkeye-hvac",
+        "business_type": "restaurant",
+        "original_business_type": "home_services",
+        "intake_questions": intake,
+        "workflow_steps": workflow,
+        "routing_rules": "Staff confirms every reservation.",
+        "status_labels": labels,
+        "name": "Hawkeye Cafe",
+        "trade": "Restaurant",
+        "owner_name": "Mike",
+        "faq": "Hours: 9am-9pm",
+        "forward_mode": "missed_only",
+    }, follow_redirects=False)
+    assert response.status_code == 303
+
+    business = db.get_business("hawkeye-hvac")
+    saved = playbooks.get_playbook(business)
+    assert saved["type"] == "restaurant"
+    assert "party_size" in saved["required_fields"]
+    assert saved["workflow_steps"] == workflow.splitlines()
+    assert saved["routing_rules"] == "Staff confirms every reservation."
+    assert saved["status_labels"]["claimed"] == "Staff assigned"
+    page = client.get("/app/settings?b=hawkeye-hvac")
+    assert "Business playbook" in page.text and "party_size|How many guests" in page.text
+
+
 def test_demo_mode_disables_paid_ai_and_billing(client, monkeypatch):
     from app import ai, billing, config, db
 

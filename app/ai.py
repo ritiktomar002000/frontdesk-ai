@@ -6,9 +6,11 @@ product still works (and demos) with no AI account.
 import json
 import logging
 import re
+from copy import deepcopy
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from . import playbooks
 from .config import settings
 
 log = logging.getLogger("frontdesk.ai")
@@ -51,43 +53,53 @@ def guess_urgency(text):
     return ""
 
 
-def missing_fields(lead):
-    return [f for f in REQUIRED_FIELDS if not (lead.get(f) or "").strip()]
+def missing_fields(lead, playbook=None):
+    profile = playbook or playbooks.get_playbook({})
+    return [field for field in profile["required_fields"]
+            if not str(playbooks.field_value(lead, field) or "").strip()]
 
 
 def completion_message(business, lead):
     first = (lead.get("name") or "").split(" ")[0]
     urgent = lead.get("urgency") in ("urgent", "emergency")
-    msg = f"Thanks{', ' + first if first else ''}! I've sent your request to {business.get('owner_name') or 'our team'}"
+    profile = playbooks.get_playbook(business)
+    recipient = business.get("owner_name") if profile["type"] == "home_services" else "our team"
+    msg = f"Thanks{', ' + first if first else ''}! I've sent your request to {recipient or 'our team'}"
     msg += " and flagged it as urgent." if urgent else "."
-    msg += " They'll call you back shortly to confirm a time."
+    msg += " They'll follow up shortly to confirm the next steps."
     return msg
 
 
 # ---------------------------------------------------------------- scripted fallback
 def scripted_turn(business, lead, incoming):
     """Fill the first missing field with the customer's message, then ask for the next one."""
+    profile = playbooks.get_playbook(business)
+    questions = {field["key"]: field["question"] for field in profile["intake_questions"]}
     fields = {}
     text = (incoming or "").strip()
-    missing = missing_fields(lead)
+    missing = missing_fields(lead, profile)
     if missing and text:
         target = missing[0]
         if target == "issue" and len(text) < 3:
             target = None
         if target:
-            fields[target] = text[:300]
+            if target in {"name", "issue", "address", "preferred_time"}:
+                fields[target] = text[:300]
+            else:
+                answers = playbooks.custom_answers(lead)
+                answers[target] = text[:300]
+                fields["intake_data"] = json.dumps(answers)
     urgency = guess_urgency(text)
     if urgency and lead.get("urgency") != "emergency":
         fields["urgency"] = urgency
 
     merged = {**lead, **fields}
-    still_missing = missing_fields(merged)
+    still_missing = missing_fields(merged, profile)
     if not still_missing:
         return {"reply": completion_message(business, merged), "fields": fields, "complete": True}
 
     nxt = still_missing[0]
-    first = (merged.get("name") or "").split(" ")[0]
-    question = QUESTIONS[nxt].format(name=f", {first}" if first else "")
+    question = questions.get(nxt, QUESTIONS.get(nxt, "Could you share a little more detail?"))
     if nxt == "name" and merged.get("urgency") in ("urgent", "emergency"):
         question = "Sorry to hear that, we'll get you taken care of fast. " + question
     return {"reply": question, "fields": fields, "complete": False}
@@ -106,8 +118,13 @@ TOOL = {
             "address": {"type": "string", "description": "Service address (street + city) if given, else empty."},
             "preferred_time": {"type": "string", "description": "When they'd like service, in their words, else empty."},
             "urgency": {"type": "string", "enum": ["", "flexible", "soon", "urgent", "emergency"]},
+            "custom_answers": {
+                "type": "object",
+                "description": "Answers for the business-specific intake questions, keyed by field key.",
+                "additionalProperties": {"type": "string"},
+            },
         },
-        "required": ["reply", "name", "issue", "address", "preferred_time", "urgency"],
+        "required": ["reply", "name", "issue", "address", "preferred_time", "urgency", "custom_answers"],
     },
 }
 
@@ -124,9 +141,19 @@ def _faq_text(business):
 
 
 def system_prompt(business, lead):
-    known = {f: lead.get(f) or "" for f in REQUIRED_FIELDS + ["urgency"]}
-    return f"""You are the text-message receptionist for {business['name']}, a {business.get('trade') or 'local service'} business.
-The owner is {business.get('owner_name') or 'the owner'}. They're usually out on jobs, so you handle texts and pass complete requests to them.
+    profile = playbooks.get_playbook(business)
+    contact = business.get("owner_name") if profile["type"] == "home_services" else "the business team"
+    known = {f: playbooks.field_value(lead, f) or "" for f in profile["required_fields"]}
+    known["urgency"] = lead.get("urgency") or ""
+    questions = "\n".join(
+        f"- {field['key']}: {field['question']}" for field in profile["intake_questions"]
+    )
+    workflow = "\n".join(
+        f"{index}. {step}" for index, step in enumerate(profile["workflow_steps"], start=1)
+    )
+    return f"""You are the text-message receptionist for {business['name']}, a {business.get('trade') or 'local business'} business.
+You handle incoming customer texts and pass complete requests to the responsible team member.
+Industry workflow: {profile['label']}
 
 Business info:
 - Service area: {business.get('service_area') or 'not specified'}
@@ -134,17 +161,24 @@ Business info:
 - FAQ (the ONLY prices or policies you may state):
 {_faq_text(business) or '- (none)'}
 
-Your job: collect, one question at a time, the customer's problem (issue), name, service address, and preferred day/time.
+Follow this business's workflow in order:
+{workflow or '- Collect the required intake information and route the request to the team.'}
+Routing and escalation rules:
+{profile['routing_rules']}
+
+Ask these intake questions, one at a time, in order. Skip fields already answered:
+{questions}
 Details collected so far: {json.dumps(known)}
 
 Rules:
 - Texts are short: 1-3 sentences, no lists, no emojis, no markdown.
 - Ask for only ONE missing detail per message. Don't re-ask for details you already have.
-- Answer quick questions using the business info above. If you don't know, say {business.get('owner_name') or 'the owner'} will answer when they call.
-- Never invent prices, availability, arrival times or promises. Never say a time is confirmed; the owner confirms.
+- Record answers to non-standard intake fields in custom_answers using their exact field keys.
+- Answer quick questions using the business info above. If you don't know, say {contact or 'the business team'} will follow up.
+- Never invent prices, availability, arrival times, diagnoses, or promises. Never say a time or reservation is confirmed; staff confirms.
 - If they mention gas smell, smoke, sparks or a carbon monoxide alarm, tell them to leave the home and call 911 or their gas utility from outside, set urgency to "emergency", and still collect their details.
 - If they're outside the service area, politely say so and that the owner will follow up.
-- When every detail is collected, thank them and say the owner will call shortly to confirm.
+- When every required detail is collected, thank them and say the team will follow up to confirm.
 Always reply by calling the respond_to_customer tool."""
 
 
@@ -180,20 +214,32 @@ def _claude():
 
 
 def claude_turn(business, lead, history):
+    profile = playbooks.get_playbook(business)
+    tool = deepcopy(TOOL)
     resp = _claude().messages.create(
         model=settings.anthropic_model,
         max_tokens=400,
         system=system_prompt(business, lead),
-        tools=[TOOL],
-        tool_choice={"type": "tool", "name": TOOL["name"]},
+        tools=[tool],
+        tool_choice={"type": "tool", "name": tool["name"]},
         messages=_to_claude_messages(history),
     )
-    block = next(b for b in resp.content if getattr(b, "type", "") == "tool_use")
+    block = next((b for b in resp.content if getattr(b, "type", "") == "tool_use"), None)
+    if block is None:
+        raise RuntimeError("AI receptionist did not return structured results.")
     data = dict(block.input)
     fields = {k: str(data.get(k) or "").strip() for k in REQUIRED_FIELDS + ["urgency"]}
     fields = {k: v for k, v in fields.items() if v}
+    allowed_custom = {field["key"] for field in profile["intake_questions"]
+                      if field["key"] not in {"issue", "name", "address", "preferred_time"}}
+    custom = playbooks.custom_answers(lead)
+    for key, value in (data.get("custom_answers") or {}).items():
+        if key in allowed_custom and str(value or "").strip():
+            custom[key] = str(value).strip()[:300]
+    if custom:
+        fields["intake_data"] = json.dumps(custom)
     merged = {**lead, **fields}
-    complete = not missing_fields(merged)
+    complete = not missing_fields(merged, profile)
     reply = (data.get("reply") or "").strip()
     if complete and not reply:
         reply = completion_message(business, merged)
