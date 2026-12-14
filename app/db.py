@@ -26,7 +26,9 @@ CREATE TABLE IF NOT EXISTS businesses (
     pass_caller_id INTEGER DEFAULT 1,
     notify_owner_on_missed_call INTEGER DEFAULT 1,
     daily_summary_hour INTEGER DEFAULT 19,
-    faq TEXT
+    faq TEXT,
+    business_type TEXT DEFAULT 'custom',
+    playbook_json TEXT
 );
 CREATE TABLE IF NOT EXISTS leads (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -176,6 +178,8 @@ MIGRATIONS = {
         "booking_lead_days": "INTEGER DEFAULT 0",
         "business_hours_json": "TEXT",
         "location_id": "INTEGER",
+        "business_type": "TEXT DEFAULT 'custom'",
+        "playbook_json": "TEXT",
     },
     "leads": {
         "quote_amount": "REAL",
@@ -191,6 +195,7 @@ MIGRATIONS = {
         "customer_confirmed": "INTEGER DEFAULT 0",
         "assigned_staff_id": "INTEGER",
         "work_status": "TEXT DEFAULT 'not_posted'",
+        "intake_data": "TEXT DEFAULT '{}'",
     },
     "staff": {"user_id": "INTEGER"},
     "calls": {
@@ -239,6 +244,7 @@ BUSINESS_FIELDS = [
     "pass_caller_id", "notify_owner_on_missed_call", "daily_summary_hour", "faq",
     "active", "plan", "avg_job_value", "followups_enabled", "reminders_enabled",
     "maintenance_reminder_months", "maintenance_service_name",
+    "business_type", "playbook_json",
 ]
 EDITABLE_BUSINESS_FIELDS = [f for f in BUSINESS_FIELDS if f not in ("id",)] + [
     "billing_status", "stripe_customer_id", "stripe_subscription_id"]
@@ -361,7 +367,7 @@ def get_lead(lead_id, conn=None):
 LEAD_FIELDS = {"name", "issue", "address", "urgency", "preferred_time", "status", "review_requested_at",
                "quote_amount", "quoted_at", "appointment_at", "notes", "lost_reason", "source_detail",
                "estimated_value", "assigned_to", "dispatch_status", "sla_due_at", "customer_confirmed",
-               "assigned_staff_id", "work_status"}
+               "assigned_staff_id", "work_status", "intake_data"}
 
 
 def update_lead(lead_id, **fields):

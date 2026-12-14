@@ -1,6 +1,6 @@
 # FrontDesk AI
 
-Missed-call text-back, an AI text receptionist, and follow-up automation for small home-service businesses. One server runs your whole agency: a sales website, your admin area, and a mobile app for each client's owner.
+Missed-call text-back, an AI text receptionist, and follow-up automation for local businesses. One server runs your whole agency: a sales website, your admin area, and a mobile app for each client's owner.
 
 ## What's inside
 
@@ -23,6 +23,15 @@ Missed-call text-back, an AI text receptionist, and follow-up automation for sma
 - With Twilio, OpenAI, and Anthropic configured in live mode, callers can opt in to call recording; each recording is transcribed, recapped, and turned into editable work tasks with deadlines, assignees, and progress
 - Automated texts only go out between 8am and 8pm local time
 - The owner can run everything by text: `LEADS`, `QUOTED 12 4500`, `BOOKED 12`, `DONE 12`, `LOST 12`, `SUMMARY`
+- Industry playbooks tailor intake and routing for home services, auto repair, repair shops, restaurants, and custom businesses
+
+## Business playbooks and onboarding
+
+When creating a client, select the closest business template. The owner can change it later under **Settings → Business playbook**. Templates provide ordered intake questions, workflow guidance, escalation rules, and industry-specific team progress labels; owners can edit those and add required fields using `field_key|Question to ask` lines. Additional answers are saved on the request and included in the owner alert.
+
+Use the onboarding checklist to review the business's service and safety rules, add only approved facts and policies to the FAQ, and practice normal, urgent, and unclear customer requests with the owner and staff before forwarding live calls. The receptionist does not invent prices, diagnose vehicles or equipment, or confirm availability. Restaurant playbooks support inquiries and reservation requests but do not integrate with POS or order systems.
+
+The underlying request and job-progress transitions stay consistent across templates for predictable team tracking, while displayed job-status labels can be customized. Playbook steps guide customer intake and routing; they do not yet define a different operational transition machine for each business.
 
 ## Run locally
 

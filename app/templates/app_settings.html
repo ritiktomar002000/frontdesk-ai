@@ -8,6 +8,28 @@
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="b" value="{{ biz.id }}">
 
     <div class="card">
+      <h2>Business playbook</h2>
+      <p class="small muted">Choose a starting template, then tailor the questions and work order. The receptionist uses these instructions for new requests; your team still confirms diagnoses, prices, reservations, and availability.</p>
+      <input type="hidden" name="original_business_type" value="{{ playbook.type }}">
+      <label>Business type</label>
+      <select name="business_type">
+        {% for option in playbook_options %}
+        <option value="{{ option.id }}" {{ 'selected' if option.id == playbook.type }}>{{ option.label }}</option>
+        {% endfor %}
+      </select>
+      <label>Required intake questions <span class="hint">(one per line: field_key|question; all listed questions are required)</span></label>
+      <textarea name="intake_questions" rows="8" required>{{ intake_text }}</textarea>
+      <p class="small muted">Keep field keys simple, such as <code>vehicle</code> or <code>party_size</code>. Use the standard keys <code>issue</code>, <code>name</code>, <code>address</code>, and <code>preferred_time</code> for those details. Extra answers appear on the request and in the owner alert.</p>
+      <label>Workflow steps <span class="hint">(one step per line, in the order your team follows)</span></label>
+      <textarea name="workflow_steps" rows="7">{{ workflow_text }}</textarea>
+      <label>Routing and escalation rules</label>
+      <textarea name="routing_rules" rows="4" maxlength="2000">{{ playbook.routing_rules }}</textarea>
+      <label>Team progress labels <span class="hint">(edit the displayed wording; one status_key|label per line)</span></label>
+      <textarea name="status_labels" rows="5" required>{{ status_text }}</textarea>
+      <p class="small muted">The underlying progress transitions stay consistent for reliable team tracking, while the labels can match your industry's language.</p>
+    </div>
+
+    <div class="card">
       <h2>Your business</h2>
       <p class="small muted">The receptionist uses this to answer customers.</p>
       <label>Business name</label><input type="text" name="name" value="{{ biz.name }}" required>

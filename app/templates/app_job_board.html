@@ -19,9 +19,9 @@
     <div class="spread">
       <h2 style="margin:0">{{ job.name or (job.customer_phone|pretty) }}</h2>
       {% if mode == 'available' %}
-      <span class="pill">Available</span>
+      <span class="pill">{{ status_labels.available }}</span>
       {% else %}
-      <span class="pill s-{{ 'booked' if job.work_status == 'in_progress' else 'new' }}">{{ job.work_status|replace('_',' ')|capitalize }}</span>
+      <span class="pill s-{{ 'booked' if job.work_status == 'in_progress' else 'new' }}">{{ status_labels.get(job.work_status, job.work_status|replace('_',' ')|capitalize) }}</span>
       {% endif %}
     </div>
     {% if job.urgency in ('urgent','emergency') %}<p><span class="pill u-{{ job.urgency }}">{{ job.urgency }}</span></p>{% endif %}

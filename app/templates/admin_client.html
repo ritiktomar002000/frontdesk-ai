@@ -19,8 +19,10 @@
   </div>
 
   <div class="card">
-    <h2>Setup checklist</h2>
+    <h2>Setup and training checklist</h2>
     <ol style="padding-left:20px;margin:0;display:grid;gap:10px">
+      <li><b>Review the business playbook</b> in <a href="/app/settings?b={{ biz.id }}">settings</a>: required questions, workflow order, and escalation rules. Add the business's approved answers and policies to its FAQ.</li>
+      <li><b>Practice realistic requests</b> with the owner and staff. Test a routine request, an urgent/safety issue, an out-of-area request (when applicable), and an unclear request. Confirm the system collects the right details before enabling real customer traffic.</li>
       <li><b>Twilio number webhooks</b> {% if not demo_mode %}(set automatically when the number was bought here){% endif %}<br>
         <span class="small">Voice: <code>{{ urls.voice }}</code><br>Messaging: <code>{{ urls.sms }}</code></span></li>
       {% if biz.forward_mode == 'missed_only' %}
@@ -28,7 +30,6 @@
       {% else %}
       <li><b>Update their Google Business Profile and website</b> to show {{ biz.twilio_number|pretty }}.</li>
       {% endif %}
-      <li><b>Add their Google review link and FAQ</b> in <a href="/app/settings?b={{ biz.id }}">settings</a>.</li>
       <li><b>Test call:</b> call {{ biz.twilio_number|pretty if biz.forward_mode != 'missed_only' else 'the owner\'s cell' }} from your phone, don't answer, and check you get the text.</li>
       <li><b>Send the owner their invite</b> (below) and have them add the app to their home screen.</li>
     </ol>

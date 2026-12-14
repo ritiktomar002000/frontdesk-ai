@@ -21,13 +21,16 @@
       </span>
     </div>
     <div style="margin-top:10px;display:grid;gap:4px">
-      <div><span class="muted">Problem:</span> {{ lead.issue or '-' }}</div>
+      <div><span class="muted">Request:</span> {{ lead.issue or '-' }}</div>
       <div><span class="muted">Address:</span> {% if lead.address %}<a href="https://maps.google.com/?q={{ lead.address|urlencode }}" target="_blank">{{ lead.address }}</a>{% else %}-{% endif %}</div>
       <div><span class="muted">Wants:</span> {{ lead.preferred_time or '-' }}</div>
+      {% for key, value in extra_answers.items() %}
+      <div><span class="muted">{{ key|replace('_',' ')|title }}:</span> {{ value }}</div>
+      {% endfor %}
       {% if lead.quote_amount %}<div><span class="muted">Quote:</span> {{ lead.quote_amount|money }}</div>{% endif %}
       {% if lead.appointment_at %}<div><span class="muted">Appointment:</span> <b>{{ lead.appointment_at|local(biz) }}</b></div>{% endif %}
       {% if lead.assigned_to %}<div><span class="muted">Assigned to:</span> {{ lead.assigned_to }}</div>{% endif %}
-      {% if lead.status == 'booked' %}<div><span class="muted">Team board:</span> {{ lead.work_status|replace('_',' ')|capitalize }}</div>{% endif %}
+      {% if lead.status == 'booked' %}<div><span class="muted">Team board:</span> {{ work_status_labels.get(lead.work_status, lead.work_status|replace('_',' ')|capitalize) }}</div>{% endif %}
       <div class="small muted">From a {{ (lead.source or '').replace('_',' ') }} · {{ lead.created_at|local(biz) }}</div>
     </div>
     <div class="actions" style="margin-top:14px">
