@@ -2,19 +2,15 @@ services:
   - type: web
     name: frontdesk-ai
     runtime: python
-    plan: starter            # needs a paid plan for the persistent disk below
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
-    disk:
-      name: data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: DATABASE_PATH
-        value: /var/data/frontdesk.db
+        value: /tmp/frontdesk.db
       - key: DEMO_MODE
-        sync: false
+        value: "true"
       - key: ADMIN_EMAIL
         sync: false
       - key: ADMIN_PASSWORD
@@ -23,19 +19,3 @@ services:
         generateValue: true
       - key: CRON_SECRET
         generateValue: true
-      - key: TWILIO_ACCOUNT_SID
-        sync: false
-      - key: TWILIO_AUTH_TOKEN
-        sync: false
-      - key: ANTHROPIC_API_KEY
-        sync: false
-      - key: PUBLIC_BASE_URL
-        sync: false
-      - key: TWILIO_MESSAGING_SERVICE_SID
-        sync: false
-      - key: STRIPE_SECRET_KEY
-        sync: false
-      - key: STRIPE_WEBHOOK_SECRET
-        sync: false
-      - key: ADMIN_NOTIFY_PHONE
-        sync: false
